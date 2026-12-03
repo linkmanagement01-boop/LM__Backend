@@ -24,6 +24,7 @@ const mp = require('../utils/marketplace');
 const domainMetrics = require('../utils/domainMetrics');
 const plans = require('../utils/marketplacePlan');
 const { sendPlanEmail, sendPlanEmailTo } = require('../utils/marketplacePlanEmails');
+const { passwordProblem, verifyCaptcha } = require('../utils/signupGuards');
 
 const ORDER_TYPES = ['Guest Post', 'Niche Edit'];
 const TOPUP_MIN = 10;      // once Pro: any top-up from $10
@@ -97,9 +98,19 @@ const sendSignupCode = async (req, res, next) => {
         const country = cleanCountry(req.body.country_code);
         if (!country) return bad(res, 'Please choose your country');
         if (accept_terms !== true) return bad(res, 'Please accept the Terms & Conditions to create your account');
-        if (!password || String(password).length < 8) return bad(res, 'Password must be at least 8 characters');
+        const pwProblem = passwordProblem(password);
+        if (pwProblem) return bad(res, pwProblem);
         if (password !== confirm_password) return bad(res, 'Passwords do not match');
         const cleanEmail = String(email || '').trim().toLowerCase();
+
+        // Captcha – a "Resend code" for a sign-up that already passed it (code sent in the last 30 minutes) doesn't need a new one
+        const pending = (await query(
+            `SELECT 1 FROM marketplace_pending_signups WHERE LOWER(email) = LOWER($1) AND expires_at > NOW() - INTERVAL '20 minutes'`,
+            [cleanEmail])).rows.length;
+        if (!pending) {
+            const captcha = await verifyCaptcha(req.body.captcha_token, req.ip);
+            if (!captcha.ok) return bad(res, captcha.message);
+        }
 
         // Same email checks as LinkManagement signup (format, disposable / temp-mail blocking, mail server)
         const emailCheck = await validateSignupEmail(cleanEmail);
@@ -1424,7 +1435,8 @@ const updateProfile = async (req, res, next) => {
 const changePassword = async (req, res, next) => {
     try {
         const { current_password, new_password, confirm_password } = req.body;
-        if (!new_password || String(new_password).length < 8) return bad(res, 'New password must be at least 8 characters');
+        const pwProblem = passwordProblem(new_password);
+        if (pwProblem) return bad(res, `New p${pwProblem.slice(1)}`);
         if (new_password !== confirm_password) return bad(res, 'New passwords do not match');
         const u = (await query(`SELECT password FROM users WHERE id = $1`, [req.client.id])).rows[0];
         if (!(await bcrypt.compare(String(current_password || ''), u?.password || ''))) return bad(res, 'Your current password is wrong');
