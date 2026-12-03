@@ -1666,7 +1666,7 @@ const changePassword = async (req, res, next) => {
             });
         }
 
-        const bcrypt = require('bcrypt');
+        const bcrypt = require('bcryptjs');
         const storedPassword = userResult.rows[0].password;
 
         // Verify old password
