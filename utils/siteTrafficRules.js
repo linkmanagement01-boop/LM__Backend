@@ -1,11 +1,11 @@
 /**
  * Site status rules, run every time a site's Ahrefs traffic is saved (single or bulk check):
  *   - Approved site (site_status '1') with organic traffic ≤ AUTO_REJECT_MAX  → automatically Rejected ('2')
- *   - Rejected site with traffic ≥ SUGGEST_MIN and growing                     → Suggestions page (a manager decides)
+ *   - Rejected site with traffic ≥ SUGGEST_MIN (and growing, when there is monthly history) → Suggestions page (a manager decides)
  * Pending sites are never touched, and a check without a traffic number does nothing.
  *
  * Growing = average of the last 3 months ≥ GROWTH_MIN_PCT % above the 3 months before, and the latest month
- * is not below the previous one.
+ * is not below the previous one. Sites without monthly history skip this test.
  *
  * The result is kept on site_traffic (rule_action / rule_resolved) and every step is logged in site_traffic_log.
  */
@@ -19,10 +19,13 @@ const GROWTH_MIN_PCT = 10;
 
 const avg = (a) => a.reduce((s, v) => s + v, 0) / a.length;
 
-/** { growing, pct } from the monthly history (oldest first). Needs at least 4 months. */
+/**
+ * { growing, pct } from the monthly history (oldest first). Needs at least 4 months –
+ * with less (e.g. traffic imported from a sheet, no graph) growing is null = unknown, and the growth test is skipped.
+ */
 const growth = (history = []) => {
-    const vals = history.map(h => Number(h.traffic) || 0);
-    if (vals.length < 4) return { growing: false, pct: null };
+    const vals = (history || []).map(h => Number(h.traffic) || 0);
+    if (vals.length < 4) return { growing: null, pct: null };
     const n = Math.min(3, Math.floor(vals.length / 2));
     const last = vals.slice(-n), prev = vals.slice(-2 * n, -n);
     const a = avg(last), b = avg(prev);
@@ -51,7 +54,7 @@ const applyRules = async (siteId, traffic, userId) => {
     if (site.site_status === '1' && organic <= AUTO_REJECT_MAX) {
         await query(`UPDATE new_sites SET site_status = '2', updated_at = CURRENT_TIMESTAMP WHERE id = $1`, [siteId]);
         action = 'auto_rejected';
-    } else if (site.site_status === '2' && organic >= SUGGEST_MIN && g.growing) {
+    } else if (site.site_status === '2' && organic >= SUGGEST_MIN && g.growing !== false) {
         action = 'suggested';
     }
 
