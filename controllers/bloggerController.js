@@ -734,6 +734,18 @@ const getMySites = async (req, res, next) => {
  * @desc    Add single site
  * @access  Blogger only
  */
+/**
+ * Prices are stored as plain numbers: "35$", "$ 35", "35 USD" → "35". Text such as "N/A" is kept as it is,
+ * and an empty value stays empty (undefined = not sent, so an edit keeps the old price).
+ */
+const cleanSitePrice = (val) => {
+    if (val === null || val === undefined) return val;
+    const str = String(val).trim();
+    if (str === '') return str;
+    const m = str.match(/^\$?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:\$|usd)?$/i);
+    return m ? m[1] : str;
+};
+
 const addSite = async (req, res, next) => {
     try {
         const {
@@ -788,8 +800,8 @@ const addSite = async (req, res, next) => {
                 dr || null,
                 traffic || 0,
                 rd || 0,
-                niche_price || 0,
-                gp_price || 0,
+                cleanSitePrice(niche_price) || 0,
+                cleanSitePrice(gp_price) || 0,
                 req.user.id,
                 sample_url || null,
                 email || req.user.email || null, // the blogger's own email, so the Sites list can show the mail icon
@@ -864,7 +876,7 @@ const updateSite = async (req, res, next) => {
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = $11 
             RETURNING *`,
-            [niche || category, da, dr, traffic, rd, niche_price, gp_price, status, sample_url, email, id]
+            [niche || category, da, dr, traffic, rd, cleanSitePrice(niche_price), cleanSitePrice(gp_price), status, sample_url, email, id]
         );
 
         const updatedSite = result.rows[0];
