@@ -1980,6 +1980,16 @@ const createAccountsFromSites = async (req, res, next) => {
                     WHERE LOWER(email) = LOWER($2)
                 `, [newUser.id, email]);
 
+                // Orders placed while Admin (user 1) stood in for this blogger stay on Admin otherwise:
+                // move the still-open items (pending / assigned / submitted) on these sites to the new blogger
+                await query(`
+                    UPDATE new_order_process_details nopd
+                    SET vendor_id = $1, updated_at = CURRENT_TIMESTAMP
+                    FROM new_sites ns
+                    WHERE ns.id = nopd.new_site_id AND LOWER(ns.email) = LOWER($2)
+                      AND nopd.vendor_id = 1 AND COALESCE(nopd.status, 0) < 8
+                `, [newUser.id, email]);
+
                 createdAccounts.push({
                     id: newUser.id,
                     name: newUser.name,
