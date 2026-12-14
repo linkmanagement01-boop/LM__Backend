@@ -1501,6 +1501,10 @@ const downloadSiteFormat = async (req, res, next) => {
     }
 };
 
+// Domain key used to spot duplicates: lower-case, no http(s)://, no www., no path
+const siteDomainKey = (d) => String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
+const SITE_DOMAIN_KEY_SQL = `LOWER(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(TRIM(root_domain), '^https?://', ''), '^www\\.', ''), '/.*$', ''))`;
+
 /**
  * @route   POST /api/admin/sites/upload-excel-preview
  * @desc    Upload Excel file, parse it, and return preview (no DB changes)
@@ -1544,6 +1548,8 @@ const previewSitesExcel = async (req, res, next) => {
         const validSites = [];
         const conflicts = [];
         const errors = [];
+        // Same domain + same email twice in one sheet → keep the first row only
+        const seenInSheet = new Map();
 
         // Helper to get value with various key variations
         const getVal = (row, keys) => {
@@ -1599,6 +1605,13 @@ const previewSitesExcel = async (req, res, next) => {
                     errors.push(`Row ${rowNum}: Missing domain`);
                     continue;
                 }
+
+                const sheetKey = `${siteDomainKey(site.root_domain)}|${String(site.email || '').trim().toLowerCase()}`;
+                if (seenInSheet.has(sheetKey)) {
+                    errors.push(`Row ${rowNum}: ${site.root_domain} is already in this sheet (row ${seenInSheet.get(sheetKey)}) – skipped`);
+                    continue;
+                }
+                seenInSheet.set(sheetKey, rowNum);
 
                 // Check if domain already exists in DB
                 const existingCheck = await query(
@@ -1807,6 +1820,19 @@ const confirmSitesExcel = async (req, res, next) => {
                     // Insert new site — resolve blogger from email
                     const emailBloggerId = await resolveBloggerId(site.email);
                     const bloggerId = emailBloggerId || req.user.id;
+
+                    // Same domain already active for this blogger → don't add a duplicate
+                    const sameBlogger = await query(
+                        `SELECT id FROM new_sites
+                         WHERE ${SITE_DOMAIN_KEY_SQL} = $1 AND uploaded_user_id = $2 AND COALESCE(delete_site, 0) <> 1
+                         LIMIT 1`,
+                        [siteDomainKey(site.root_domain), bloggerId]
+                    );
+                    if (sameBlogger.rows.length > 0) {
+                        ignored++;
+                        importErrors.push(`${site.root_domain}: already added for this blogger – skipped`);
+                        continue;
+                    }
 
                     await query(
                         `INSERT INTO new_sites (
