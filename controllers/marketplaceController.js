@@ -1028,6 +1028,8 @@ const topupResult = async (clientId, amount, credited) => {
 const topupAmount = (raw) => Math.round(Number(raw) * 100) / 100;
 /** Before Pro the first top-up must be $499+ (it unlocks Pro); after that any amount from $10 */
 const topupLimits = async (clientId) => {
+    // Partner marketplaces (AgencyOS) pay exactly what the cart is short of at checkout – from $1
+    if (await partner.isPartnerClient(clientId)) return { min: 1, max: TOPUP_MAX, first_topup: false };
     const pro = await plans.isPro(clientId);
     return { min: pro ? TOPUP_MIN : plans.PRO_PRICE, max: TOPUP_MAX, first_topup: !pro };
 };
