@@ -25,6 +25,7 @@ const domainMetrics = require('../utils/domainMetrics');
 const plans = require('../utils/marketplacePlan');
 const { sendPlanEmail, sendPlanEmailTo } = require('../utils/marketplacePlanEmails');
 const { passwordProblem, verifyCaptcha } = require('../utils/signupGuards');
+const partner = require('../utils/partnerMarketplace');
 
 const ORDER_TYPES = ['Guest Post', 'Niche Edit'];
 const TOPUP_MIN = 10;      // once Pro: any top-up from $10
@@ -92,6 +93,7 @@ const requireActive = async (req, res, next) => {
 /** @route POST /api/marketplace/:marketplace/auth/send-code  { name, email, country_code, password, confirm_password } */
 const sendSignupCode = async (req, res, next) => {
     try {
+        if (partner.isPartner(marketplaceOf(req))) return res.status(404).json({ error: 'Not Found', message: 'Sign in through your agency dashboard' });
         const marketplace = marketplaceOf(req);
         const { name, email, password, confirm_password, accept_terms } = req.body;
         if (!name || String(name).trim().length < 2) return bad(res, 'Please enter your name (at least 2 characters)');
@@ -172,6 +174,7 @@ const sendSignupCode = async (req, res, next) => {
 /** @route POST /api/marketplace/:marketplace/auth/verify  { email, code } → creates the account and logs in */
 const verifySignupCode = async (req, res, next) => {
     try {
+        if (partner.isPartner(marketplaceOf(req))) return res.status(404).json({ error: 'Not Found', message: 'Sign in through your agency dashboard' });
         const marketplace = marketplaceOf(req);
         const cleanEmail = String(req.body.email || '').trim().toLowerCase();
         const code = String(req.body.code || '').trim();
@@ -228,6 +231,7 @@ const verifySignupCode = async (req, res, next) => {
 /** @route POST /api/marketplace/:marketplace/auth/login  { email, password } */
 const login = async (req, res, next) => {
     try {
+        if (partner.isPartner(marketplaceOf(req))) return res.status(404).json({ error: 'Not Found', message: 'Sign in through your agency dashboard' });
         const marketplace = marketplaceOf(req);
         const cleanEmail = String(req.body.email || '').trim().toLowerCase();
         const password = String(req.body.password || '');
@@ -1434,6 +1438,7 @@ const updateProfile = async (req, res, next) => {
 /** @route PUT /api/marketplace/:marketplace/profile/password  { current_password, new_password, confirm_password } */
 const changePassword = async (req, res, next) => {
     try {
+        if (partner.isPartner(marketplaceOf(req))) return res.status(404).json({ error: 'Not Found', message: 'Sign in through your agency dashboard' });
         const { current_password, new_password, confirm_password } = req.body;
         const pwProblem = passwordProblem(new_password);
         if (pwProblem) return bad(res, `New p${pwProblem.slice(1)}`);

@@ -191,6 +191,7 @@ const apiLimiter = rateLimit({
   // a developer's own PC (npm run dev, not on Railway) isn't limited – every tab and test shares one IP there
   skip: (req) => (process.env.NODE_ENV === 'development' && !(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_PROJECT_ID))
     || req.path.startsWith('/admin/contact-finder/') // has its own limit below – one request per domain would use up 300 in one list
+    || (req.path.startsWith('/marketplace/') && require('./utils/partnerMarketplace').anyPartnerKeyOk(req)) // a partner's server (AgencyOS) sends all its clients' requests from one IP
 });
 app.use('/api/', apiLimiter);
 // Contact Finder: one request per domain (lists of up to 200) – its own, higher limit (the controller also caps parallel checks)

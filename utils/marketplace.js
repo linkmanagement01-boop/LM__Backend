@@ -9,7 +9,7 @@
 
 const { query } = require('../config/database');
 
-const MARKETPLACES = ['whitelabel']; // later: 'india', 'international'
+const MARKETPLACES = ['whitelabel', 'agencyos']; // agencyos = partner marketplace (utils/partnerMarketplace.js); later: 'india', 'international'
 const DEFAULT_MARKETPLACE = 'whitelabel';
 const RULE_KINDS = ['normal', 'fc'];
 
@@ -153,6 +153,15 @@ const ensureSchema = () => (schemaReady = schemaReady || (async () => {
     for (const mp of MARKETPLACES) {
         for (const kind of RULE_KINDS) {
             const has = (await query(`SELECT 1 FROM marketplace_price_rules WHERE marketplace = $1 AND kind = $2 LIMIT 1`, [mp, kind])).rows.length;
+            if (!has && mp !== DEFAULT_MARKETPLACE) {
+                // A new marketplace starts with a copy of the white-label prices at that moment (then they're separate)
+                const copied = await query(
+                    `INSERT INTO marketplace_price_rules (marketplace, kind, min_price, max_price, mode, value)
+                     SELECT $1, kind, min_price, max_price, mode, value FROM marketplace_price_rules
+                     WHERE marketplace = $2 AND kind = $3 ORDER BY min_price`, [mp, DEFAULT_MARKETPLACE, kind]
+                );
+                if (copied.rowCount) continue;
+            }
             if (!has) {
                 for (const r of DEFAULT_RULES) {
                     await query(

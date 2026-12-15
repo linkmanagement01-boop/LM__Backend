@@ -10,6 +10,7 @@ const { query, transaction } = require('../config/database');
 const { sendEmail } = require('./emailService');
 const mp = require('./marketplace');
 const plans = require('./marketplacePlan');
+const partner = require('./partnerMarketplace'); // partner marketplaces have no plan job (no expiry, no pause)
 
 const esc = (s = '') => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const fmt = (d) => new Date(d).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
@@ -152,7 +153,7 @@ const runPlanJob = async () => {
     await plans.ensureSchema();
     const clients = (await query(
         `SELECT u.id, u.name, u.email, u.marketplace, u.status FROM users u
-         WHERE u.role = 'client' AND u.marketplace IS NOT NULL ORDER BY u.id`
+         WHERE u.role = 'client' AND u.marketplace IS NOT NULL AND u.marketplace <> ALL($1::text[]) ORDER BY u.id`, [partner.PARTNER_MARKETPLACES]
     )).rows;
     const done = { expired: 0, warned: 0, deactivated: 0 };
     for (const c of clients) {

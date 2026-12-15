@@ -17,6 +17,7 @@
 
 const { query } = require('../config/database');
 const mp = require('./marketplace');
+const partner = require('./partnerMarketplace');
 
 const PRO_PRICE = 499;
 const VALID_MONTHS = 12;        // wallet money is valid this long
@@ -229,6 +230,14 @@ const hasOpenOrder = async (clientId, db = { query }) => (await db.query(
  */
 const getPlan = async (clientId, db = { query }, { withFunds = true } = {}) => {
     await ensureSchema();
+    // Partner marketplaces (AgencyOS) have no plans: full access, never paused
+    if (await partner.isPartnerClient(clientId, db)) {
+        return {
+            tier: 'pro', pro_since: null, pro_source: 'partner', deactivated: false, deactivated_at: null, last_order_at: null,
+            deactivates_on: null, funds: withFunds ? await walletFunds(clientId, db) : undefined,
+            pro_price: PRO_PRICE, valid_months: VALID_MONTHS, inactive_months: INACTIVE_MONTHS, no_plans: true
+        };
+    }
     const r = (await db.query(
         `SELECT p.pro_since, p.pro_source, p.deactivated_at, p.reactivated_at,
                 (SELECT MAX(created_at) FROM marketplace_orders WHERE client_user_id = $1) AS last_order_at
@@ -254,6 +263,7 @@ const getPlan = async (clientId, db = { query }, { withFunds = true } = {}) => {
 const isPro = async (clientId) => (await getPlan(clientId, undefined, { withFunds: false })).tier === 'pro';
 const isDeactivated = async (clientId) => {
     await ensureSchema();
+    if (await partner.isPartnerClient(clientId)) return false;
     return !!(await query(`SELECT 1 FROM marketplace_plans WHERE client_user_id = $1 AND deactivated_at IS NOT NULL`, [clientId])).rows.length;
 };
 
@@ -268,6 +278,7 @@ const applyTopup = async (tx, clientId, amount) => {
     await ensureSchema();
     const amt = Math.round(Number(amount) * 100) / 100;
     if (!(amt >= PRO_PRICE)) return { became_pro: false };
+    if (await partner.isPartnerClient(clientId, tx)) return { became_pro: false }; // no plans there
     await ensureRow(tx, clientId);
     const row = (await tx.query(
         `UPDATE marketplace_plans SET pro_since = NOW(), pro_source = 'topup', updated_at = NOW()

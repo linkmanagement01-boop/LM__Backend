@@ -42,6 +42,9 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeade
 
 router.use('/:marketplace', m.checkMarketplace);
 
+// Partner marketplaces (AgencyOS): the partner's server opens a session for its client with its secret key
+router.post('/:marketplace/partner/session', require('../utils/partnerMarketplace').openSession);
+
 // Public
 router.post('/:marketplace/auth/send-code', authLimiter, m.sendSignupCode);
 router.post('/:marketplace/auth/verify', authLimiter, m.verifySignupCode);
