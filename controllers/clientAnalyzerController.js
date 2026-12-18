@@ -330,7 +330,8 @@ const addPackage = async (req, res, next) => {
         if (!p) return bad(res, 'Project not found', 404);
         const pkg = await require('../utils/packages').get(String(req.body.code || ''));
         if (!pkg || !pkg.active) return bad(res, 'Package not found');
-        const quantity = Math.min(20, Math.max(1, parseInt(req.body.quantity) || 1));
+        // PBN is priced per link: quantity = number of links (default 5 when none is given)
+        const quantity = Math.min(pkg.per_link ? 100 : 20, Math.max(1, parseInt(req.body.quantity) || (pkg.per_link ? 5 : 1)));
         const isPr = pkg.category === 'press_release';
         const fromPlan = (p.data?.plan_suggestion?.packages || []).find(k => (k.code.startsWith('pr') ? 'pr' : 'pbn') === (isPr ? 'pr' : 'pbn')) || {};
         const target = fromPlan.target_url || (p.data?.ai?.targets?.[0]?.url) || `https://${p.client_domain}/`;
@@ -339,7 +340,7 @@ const addPackage = async (req, res, next) => {
              VALUES ($1,'package',$2,$3,$4,$5,$6,$7,$8,$9,$10,'planned',$11) ON CONFLICT (project_id, domain) DO NOTHING RETURNING id`,
             [p.id, `package:${pkg.code}`, isPr ? 'PR' : 'PBN', target, (fromPlan.anchors || [p.data?.ai?.brand || p.client_domain]).join(', '), pkg.price * quantity,
                 fromPlan.headline || (fromPlan.topics || []).join(' | ') || null, pkg.code, quantity,
-                JSON.stringify({ name: pkg.name, category: pkg.category_name, links: pkg.links, topics: isPr ? [] : (fromPlan.topics || []), headline: isPr ? (fromPlan.headline || '') : '', angle: isPr ? (fromPlan.angle || '') : '', anchors: fromPlan.anchors || [] }),
+                JSON.stringify({ name: pkg.name, category: pkg.category_name, links: pkg.per_link ? quantity : pkg.links, topics: isPr ? [] : (fromPlan.topics || []), headline: isPr ? (fromPlan.headline || '') : '', angle: isPr ? (fromPlan.angle || '') : '', anchors: fromPlan.anchors || [] }),
                 req.user.id]
         )).rows[0];
         if (!r) return bad(res, `${pkg.name} is already in the plan`);

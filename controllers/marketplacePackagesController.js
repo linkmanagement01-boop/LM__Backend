@@ -19,7 +19,7 @@ const text = (v, max = 255) => String(v ?? '').trim().slice(0, max);
 const esc = (s = '') => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 const STATUSES = ['placed', 'in_progress', 'delivered', 'cancelled'];
-const MAX_QTY = 20;
+const MAX_QTY = 100; // PBN is priced per link – quantity = number of links
 
 const notify = (userId, type, data) => query(
     `INSERT INTO notifications (id, type, notifiable_type, notifiable_id, data, created_at, updated_at)
