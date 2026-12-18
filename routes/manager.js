@@ -140,5 +140,33 @@ router.post('/client-orders/:id/send-to-writer', managerController.sendClientOrd
 router.get('/sites/link-completed', adminSitesController.getCompletedLinks);
 router.post('/sites/check-link-status', adminSitesController.checkLinkStatus);
 
+// Client Analyzer (client URL → metrics, competitors, link gap, link plan → outreach / order)
+const clientAnalyzer = require('../controllers/clientAnalyzerController');
+router.get('/client-analyzer/config', clientAnalyzer.getConfig);
+router.get('/client-analyzer/teams', clientAnalyzer.getTeams);
+router.get('/client-analyzer/projects', clientAnalyzer.listProjects);
+router.post('/client-analyzer/projects', clientAnalyzer.createProject);
+router.get('/client-analyzer/projects/:id', clientAnalyzer.getProjectDetail);
+router.put('/client-analyzer/projects/:id', clientAnalyzer.updateProject);
+router.delete('/client-analyzer/projects/:id', clientAnalyzer.deleteProject);
+router.post('/client-analyzer/projects/:id/refresh', clientAnalyzer.refreshProject);
+router.post('/client-analyzer/projects/:id/items', clientAnalyzer.addItems);
+router.put('/client-analyzer/projects/:id/items/:itemId', clientAnalyzer.updateItem);
+router.delete('/client-analyzer/projects/:id/items/:itemId', clientAnalyzer.deleteItem);
+router.post('/client-analyzer/projects/:id/push-outreach', clientAnalyzer.pushToOutreach);
+router.post('/client-analyzer/projects/:id/create-order', clientAnalyzer.createOrder);
+router.post('/client-analyzer/projects/:id/content', clientAnalyzer.buildContent);
+router.get('/client-analyzer/projects/:id/content.xlsx', clientAnalyzer.contentXlsx);
+router.post('/client-analyzer/projects/:id/suggest-plan', clientAnalyzer.suggestPlan);
+router.post('/client-analyzer/projects/:id/apply-plan', clientAnalyzer.applyPlan);
+router.post('/client-analyzer/projects/:id/add-package', clientAnalyzer.addPackage);
+
+// Package orders (PBN / Press Release) – deliver the report, or cancel with a refund
+const packageOrders = require('../controllers/marketplacePackagesController');
+router.get('/package-orders', packageOrders.listOrders);
+router.put('/package-orders/:id', packageOrders.updateOrder);
+router.post('/package-orders/:id/cancel', packageOrders.cancelOrder);
+router.get('/packages', packageOrders.allPackages);
+
 module.exports = router;
 

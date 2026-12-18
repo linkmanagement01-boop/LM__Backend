@@ -362,4 +362,4 @@ const startPostIndexer = () => {
     console.log(`[PostIndexer] Scheduled daily at ${String(hour).padStart(2, '0')}:00`);
 };
 
-module.exports = { startPostIndexer, runIndexer, ensureSchema, indexSite, parseSitemap, isPostSitemap, isPostUrl, titleFromUrl };
+module.exports = { startPostIndexer, runIndexer, ensureSchema, indexSite, parseSitemap, isPostSitemap, isPostUrl, titleFromUrl, discoverSitemap, fetchText };

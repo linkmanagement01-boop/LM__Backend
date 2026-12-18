@@ -88,6 +88,28 @@ router.get('/:marketplace/outreach', m.requireClient, m.requireActive, outreach.
 router.post('/:marketplace/outreach', m.requireClient, m.requireActive, outreach.createRequest);
 router.post('/:marketplace/outreach/bulk', m.requireClient, m.requireActive, outreach.createBulk);
 
+// Packages: PBN links + Press Release (delivered by our team with a report)
+const packages = require('../controllers/marketplacePackagesController');
+router.get('/:marketplace/packages', m.requireClient, m.requireActive, packages.listPackages);
+router.post('/:marketplace/packages/order', m.requireClient, m.requireActive, packages.orderPackage);
+router.get('/:marketplace/package-orders', m.requireClient, m.requireActive, packages.myOrders);
+router.get('/:marketplace/package-orders/:id', m.requireClient, m.requireActive, packages.myOrder);
+
+// SEO Analyzer (Pro only) – the Client Analyzer on the client's own website
+const analyzer = require('../controllers/marketplaceAnalyzerController');
+const proAnalyzer = [m.requireClient, m.requireActive, analyzer.requirePro];
+router.get('/:marketplace/analyzer/config', ...proAnalyzer, analyzer.getConfig);
+router.put('/:marketplace/analyzer/keys', authLimiter, ...proAnalyzer, analyzer.saveKeys);
+router.delete('/:marketplace/analyzer/keys', ...proAnalyzer, analyzer.deleteKeys);
+router.get('/:marketplace/analyzer/charges', ...proAnalyzer, analyzer.listCharges);
+router.get('/:marketplace/analyzer/projects', ...proAnalyzer, analyzer.listProjects);
+router.post('/:marketplace/analyzer/projects', ...proAnalyzer, analyzer.createProject);
+router.get('/:marketplace/analyzer/projects/:id', ...proAnalyzer, analyzer.getProject);
+router.put('/:marketplace/analyzer/projects/:id', ...proAnalyzer, analyzer.updateProject);
+router.delete('/:marketplace/analyzer/projects/:id', ...proAnalyzer, analyzer.deleteProject);
+router.post('/:marketplace/analyzer/projects/:id/refresh', ...proAnalyzer, analyzer.refreshProject);
+router.get('/:marketplace/analyzer/projects/:id/content.xlsx', ...proAnalyzer, analyzer.contentXlsx);
+
 router.get('/:marketplace/orders', m.requireClient, m.requireActive, m.getOrders);
 router.get('/:marketplace/orders/:id', m.requireClient, m.requireActive, m.getOrder);
 

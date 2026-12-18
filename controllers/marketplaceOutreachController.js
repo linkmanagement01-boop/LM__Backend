@@ -44,6 +44,11 @@ const ensureSchema = () => (ready = ready || (async () => {
         'review_note TEXT', 'reviewed_by INT', 'reviewed_at TIMESTAMPTZ', 'site_id INT'
     ]) await query(`ALTER TABLE marketplace_outreach_requests ADD COLUMN IF NOT EXISTS ${col}`);
     await query(`CREATE INDEX IF NOT EXISTS mp_outreach_assignee_idx ON marketplace_outreach_requests (assigned_to, status)`);
+    // Requests can also come from the admin's Client Analyzer (no marketplace client then)
+    await query(`ALTER TABLE marketplace_outreach_requests ADD COLUMN IF NOT EXISTS source VARCHAR(30) NOT NULL DEFAULT 'marketplace'`);
+    await query(`ALTER TABLE marketplace_outreach_requests ADD COLUMN IF NOT EXISTS analyzer_project_id INT`);
+    await query(`ALTER TABLE marketplace_outreach_requests ALTER COLUMN client_user_id DROP NOT NULL`);
+    await require('../utils/clientAnalyzer').ensureSchema();
     // first version had a plain "in progress" status – it is "assigned" now (without a member until one is picked)
     await query(`UPDATE marketplace_outreach_requests SET status = 'assigned' WHERE status = 'in_progress'`);
 })().catch(err => { ready = null; throw err; }));
@@ -224,13 +229,14 @@ const myRequests = async (req, res, next) => {
 // ─── Admin / Manager ─────────────────────────────────────────────────
 
 const STAFF_SELECT = `
-    SELECT r.*, u.name AS client_name, u.email AS client_email,
+    SELECT r.*, u.name AS client_name, u.email AS client_email, cp.name AS project_name, cp.client_domain AS project_client_domain,
            a.name AS assigned_to_name, a.email AS assigned_to_email, s.name AS updated_by_name, rv.name AS reviewed_by_name
     FROM marketplace_outreach_requests r
     LEFT JOIN users u ON u.id = r.client_user_id
     LEFT JOIN users a ON a.id = r.assigned_to
     LEFT JOIN users s ON s.id = r.updated_by
-    LEFT JOIN users rv ON rv.id = r.reviewed_by`;
+    LEFT JOIN users rv ON rv.id = r.reviewed_by
+    LEFT JOIN client_analyzer_projects cp ON cp.id = r.analyzer_project_id`;
 
 /** Everything staff see about a request (client info only for admin / manager – see `client` flag) */
 const staffRow = (r, client = true) => ({
@@ -240,7 +246,9 @@ const staffRow = (r, client = true) => ({
     assigned_to: r.assigned_to, assigned_to_name: r.assigned_to_name || null, assigned_at: r.assigned_at,
     details: r.details || {}, submitted_at: r.submitted_at,
     review_note: r.review_note || '', reviewed_by_name: r.reviewed_by_name || null, reviewed_at: r.reviewed_at,
-    site_id: r.site_id, updated_by_name: r.updated_by_name || null
+    site_id: r.site_id, updated_by_name: r.updated_by_name || null,
+    source: r.source || 'marketplace', project_id: r.analyzer_project_id || null,
+    ...(client ? { project_name: r.project_name || null, project_client_domain: r.project_client_domain || null } : {})
 });
 
 const getRow = async (id) => (await query(`${STAFF_SELECT} WHERE r.id = $1`, [id])).rows[0];
@@ -259,8 +267,9 @@ const listRequests = async (req, res, next) => {
         const search = String(req.query.search || '').trim();
         if (search) {
             params.push(`%${search.replace(/^https?:\/\//i, '').replace(/^www\./i, '')}%`);
-            where.push(`(r.domain ILIKE $${params.length} OR u.name ILIKE $${params.length} OR u.email ILIKE $${params.length})`);
+            where.push(`(r.domain ILIKE $${params.length} OR u.name ILIKE $${params.length} OR u.email ILIKE $${params.length} OR cp.name ILIKE $${params.length})`);
         }
+        if (['marketplace', 'client_analyzer'].includes(String(req.query.source || ''))) { params.push(String(req.query.source)); where.push(`r.source = $${params.length}`); }
         const whereSql = where.length ? ' WHERE ' + where.join(' AND ') : '';
         const total = parseInt((await query(`SELECT COUNT(*) AS c FROM (${STAFF_SELECT}${whereSql}) x`, params)).rows[0].c);
         const rows = (await query(
@@ -479,8 +488,8 @@ const updateStatus = async (req, res, next) => {
         if (r.status === 'added') return bad(res, 'This site was already added');
         await query(
             `UPDATE marketplace_outreach_requests
-             SET status = $1, updated_by = $2, updated_at = NOW(),
-                 assigned_to = CASE WHEN $1 = 'requested' THEN NULL ELSE assigned_to END
+             SET status = $1::varchar, updated_by = $2, updated_at = NOW(),
+                 assigned_to = CASE WHEN $1::varchar = 'requested' THEN NULL ELSE assigned_to END
              WHERE id = $3`,
             [status, req.user.id, r.id]
         );
@@ -603,5 +612,5 @@ module.exports = {
     createRequest, createBulk, myRequests,
     listRequests, listMembers, assignRequest, saveDetailsStaff, approveRequest, sendBack, updateStatus,
     memberDashboard, memberTasks, memberSave, memberSubmit, memberNotifications, memberReadNotifications,
-    cleanDomain, STATUSES
+    cleanDomain, STATUSES, ensureSchema
 };
