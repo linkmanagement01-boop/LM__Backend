@@ -138,6 +138,7 @@ router.put('/marketplace/pricing', marketplaceAdminController.updatePricing);
 router.get('/marketplace/clients', marketplaceAdminController.getClients);
 router.get('/marketplace/clients/:id/plan', marketplaceAdminController.getClientPlan);
 router.post('/marketplace/clients/:id/grant-pro', marketplaceAdminController.grantClientPro);
+router.post('/marketplace/clients/:id/wallet-credit', marketplaceAdminController.addClientWalletCredit);
 router.post('/marketplace/clients/:id/reactivate', marketplaceAdminController.reactivateClient);
 router.get('/marketplace/free-sites', marketplaceAdminController.getFreeSites);
 router.put('/marketplace/free-sites', marketplaceAdminController.updateFreeSites);
