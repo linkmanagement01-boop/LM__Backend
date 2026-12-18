@@ -144,7 +144,7 @@ const getClientPlan = async (req, res, next) => {
         const history = (await query(
             `SELECT e.kind, e.amount::float AS amount, e.note, e.created_at, a.name AS by_name
              FROM marketplace_plan_events e LEFT JOIN users a ON a.id = e.created_by
-             WHERE e.client_user_id = $1 AND e.kind IN ('pro', 'grant', 'expired', 'deactivated', 'reactivated')
+             WHERE e.client_user_id = $1 AND e.kind IN ('pro', 'grant', 'credit', 'expired', 'deactivated', 'reactivated')
              ORDER BY e.created_at DESC LIMIT 100`, [u.id]
         )).rows;
         res.json({ client: u, plan, history });
@@ -163,6 +163,48 @@ const grantClientPro = async (req, res, next) => {
         if (!granted) return res.status(400).json({ error: 'Validation Error', message: 'This client is already on Pro' });
         planEmails.sendPlanEmailTo(u.id, 'pro').catch(() => {});
         res.json({ message: `${u.name || u.email} is now on Pro`, plan: await plans.getPlan(u.id) });
+    } catch (error) {
+        next(error);
+    }
+};
+
+const MAX_ADMIN_CREDIT = 10000;
+
+/**
+ * @route POST /api/admin/marketplace/clients/:id/wallet-credit  { amount, note }
+ * Admin adds money to a client's wallet. It is a normal wallet lot (valid 12 months, spent oldest-first) and does
+ * NOT unlock Pro – only a real top-up of $499+ does that (or Grant Pro). The note goes to the plan history only;
+ * the client sees "Admin credit" in their wallet history plus a notification.
+ */
+const addClientWalletCredit = async (req, res, next) => {
+    try {
+        const u = await marketplaceClient(req.params.id);
+        if (!u) return res.status(404).json({ error: 'Not Found', message: 'Marketplace client not found' });
+        const amount = Math.round(parseFloat(req.body.amount) * 100) / 100;
+        if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Validation Error', message: 'Enter an amount above $0' });
+        if (amount > MAX_ADMIN_CREDIT) return res.status(400).json({ error: 'Validation Error', message: `The most you can add at once is $${MAX_ADMIN_CREDIT}` });
+        const note = String(req.body.note || '').trim().slice(0, 300) || null;
+        const balance = await transaction(async (tx) => {
+            let wallet = (await tx.query(`SELECT id FROM wallets WHERE user_id = $1 ORDER BY id DESC LIMIT 1 FOR UPDATE`, [u.id])).rows[0];
+            if (!wallet) wallet = (await tx.query(`INSERT INTO wallets (user_id, balance, created_at, updated_at) VALUES ($1, 0, NOW(), NOW()) RETURNING id`, [u.id])).rows[0];
+            const w = (await tx.query(`UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE id = $2 RETURNING balance`, [amount, wallet.id])).rows[0];
+            await tx.query(
+                `INSERT INTO wallet_histories (wallet_id, type, price, remarks, status, created_at, updated_at, approved_date)
+                 VALUES ($1,'Credit',$2,$3,1,NOW(),NOW(),NOW())`,
+                [wallet.id, amount, 'Admin credit – added by our team']
+            );
+            await tx.query(
+                `INSERT INTO marketplace_plan_events (client_user_id, kind, amount, note, created_by) VALUES ($1, 'credit', $2, $3, $4)`,
+                [u.id, amount, note, req.user.id]
+            );
+            return Number(w.balance);
+        });
+        query(
+            `INSERT INTO notifications (id, type, notifiable_type, notifiable_id, data, created_at, updated_at)
+             VALUES ($1, 'wallet_credit', 'App\\Models\\User', $2, $3, NOW(), NOW())`,
+            [require('crypto').randomUUID(), u.id, JSON.stringify({ title: 'Money added to your wallet', message: `We added $${amount.toFixed(2)} to your wallet. It can be used for 12 months.` })]
+        ).catch(err => console.error('[Admin credit] notification failed:', err.message));
+        res.json({ message: `$${amount.toFixed(2)} added to ${u.name || u.email}'s wallet (balance $${balance.toFixed(2)})`, plan: await plans.getPlan(u.id) });
     } catch (error) {
         next(error);
     }
@@ -280,4 +322,4 @@ const updatePaymentSettings = async (req, res, next) => {
     }
 };
 
-module.exports = { getPricing, updatePricing, getClients, getClientPlan, grantClientPro, reactivateClient, getFreeSites, updateFreeSites, getPaymentSettings, updatePaymentSettings };
+module.exports = { getPricing, updatePricing, getClients, getClientPlan, grantClientPro, addClientWalletCredit, reactivateClient, getFreeSites, updateFreeSites, getPaymentSettings, updatePaymentSettings };
