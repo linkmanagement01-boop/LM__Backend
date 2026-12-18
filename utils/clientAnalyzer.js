@@ -513,10 +513,11 @@ const runContent = async (projectId, opts = {}) => {
 
 // ─── Suggested full link plan (GP + NE + PBN + PR) ──────────────────
 const LEVELS = {
-    low: { label: 'Low competition', gp: 5, ne: 3, pbn: 'pbn-niche-standard' },
-    medium: { label: 'Medium competition', gp: 8, ne: 5, pbn: 'pbn-niche-premium' },
-    high: { label: 'High competition', gp: 12, ne: 8, pbn: 'pbn-net-standard' },
-    very_high: { label: 'Very high competition', gp: 15, ne: 10, pbn: 'pbn-net-premium' }
+    // pbn = package code + number of links (PBN is priced per link); pr = press release package
+    low: { label: 'Low competition', gp: 5, ne: 3, pbn: 'pbn-budget', pbnQty: 5, pr: 'pr-popular' },
+    medium: { label: 'Medium competition', gp: 8, ne: 5, pbn: 'pbn-advanced', pbnQty: 5, pr: 'pr-popular' },
+    high: { label: 'High competition', gp: 12, ne: 8, pbn: 'pbn-premium', pbnQty: 10, pr: 'pr-authority' },
+    very_high: { label: 'Very high competition', gp: 15, ne: 10, pbn: 'pbn-premium', pbnQty: 20, pr: 'pr-ultimate' }
 };
 
 /** Best existing post on one of our sites for a Niche Edit (from the sitemap index + reading the posts) */
@@ -584,8 +585,10 @@ const runPlan = async (projectId, opts = {}) => {
         neRows.push({ site: ne[i], target: t, post });
     }
 
-    const pbn = await pkgs.get(L.pbn);
-    const pr = await pkgs.get('pr-1000');
+    const active = (x) => (x && x.active ? x : null);
+    const pbn = active(await pkgs.get(L.pbn));
+    const pr = active(await pkgs.get(L.pr));
+    const pbnLinks = pbn ? (pbn.per_link ? L.pbnQty : pbn.links) : 0;
 
     // Topics + anchors (AI)
     let answer = null;
@@ -595,7 +598,7 @@ const runPlan = async (projectId, opts = {}) => {
             `You are an SEO link-building strategist. Write the details of a link plan. Answer ONLY with JSON:
 {"gp":[{"domain":"site","target_url":"one of the targets","anchor":"anchor text","title":"guest post title that fits BOTH the site's niche and the client's topic"}],
 "ne":[{"domain":"site","target_url":"one of the targets","anchor":"anchor text"}],
-"pbn":{"topics":["${pbn ? Math.min(pbn.links, 10) : 5} article topics for the PBN posts"],"anchors":["5-8 anchors to rotate"]},
+"pbn":{"topics":["${pbn ? Math.min(pbnLinks, 10) : 5} article topics for the PBN posts"],"anchors":["5-8 anchors to rotate"]},
 "pr":{"headline":"press release headline","angle":"1-2 sentences: the news angle","anchor":"branded anchor"},
 "why":"3-4 sentences: why this mix of guest posts, niche edits, PBN and press release fits this client now"}
 Write exactly ${gp.length} "gp" entries (one for EVERY guest-post site listed, same order, domain exactly as written) and exactly ${neRows.length} "ne" entries (one per niche-edit site). Every guest post gets its own title – never leave one out.
@@ -604,7 +607,7 @@ Anchor rules for the whole plan: about 40% branded (brand / domain), 30% partial
             `Targets:\n${targets.map(t => `- ${t.url} (main keyword: ${t.keyword}; anchor ideas: ${t.anchors.join(', ') || '-'})`).join('\n')}\n\n` +
             `Guest posts on:\n${gp.map((s, i) => `- ${s.domain} (category ${s.category || '-'}) → suggested target ${pick(i).url}`).join('\n') || '-'}\n\n` +
             `Niche edits on:\n${neRows.map(r => `- ${r.site.domain} → suggested target ${r.target.url}; post: ${r.post ? `${r.post.title || ''} ${r.post.url}` : 'team will pick a post'}`).join('\n') || '-'}\n\n` +
-            `PBN package: ${pbn ? `${pbn.name} (${pbn.links} links)` : '-'}\nPress release: ${pr ? pr.name : '-'}`,
+            `PBN package: ${pbn ? `${pbn.name} (${pbnLinks} links)` : '-'}\nPress release: ${pr ? pr.name : '-'}`,
             7000
         ).catch(() => null);
     }
@@ -634,7 +637,7 @@ Anchor rules for the whole plan: about 40% branded (brand / domain), 30% partial
             return { site_id: r.site.site_id, domain: r.site.domain, dr: r.site.dr, traffic: r.site.traffic, price: r.site.ne_price, target_url: okTarget(a.target_url, r.target.url), anchor: text(a.anchor, 120) || r.target.anchors[1] || brand, post_url: r.post?.url || null, post_title: r.post?.title || null, post_score: r.post?.score ?? null, reasons: r.site.reasons };
         }),
         packages: [
-            pbn && { code: pbn.code, name: pbn.name, category: pbn.category_name, price: pbn.price, quantity: 1, links: pbn.links, target_url: targets[0].url,
+            pbn && { code: pbn.code, name: pbn.name, category: pbn.category_name, price: pbn.price, quantity: pbn.per_link ? L.pbnQty : 1, links: pbnLinks, target_url: targets[0].url,
                 topics: (answer?.pbn?.topics || []).map(t => text(t, 160)).filter(Boolean).slice(0, 10), anchors: (answer?.pbn?.anchors || []).map(t => text(t, 80)).filter(Boolean).slice(0, 8) },
             pr && { code: pr.code, name: pr.name, category: pr.category_name, price: pr.price, quantity: 1, links: pr.links, target_url: `https://${D}/`,
                 headline: text(answer?.pr?.headline, 200), angle: text(answer?.pr?.angle, 400), anchors: [text(answer?.pr?.anchor, 80) || brand] }

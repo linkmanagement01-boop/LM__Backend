@@ -7,28 +7,28 @@
 const { query } = require('../config/database');
 
 const CATEGORIES = {
-    pbn_network: { name: 'Premium PBN Network', short: 'PBN Network', report: 'pbn', blurb: 'Contextual links from our vetted DA 20+ network – sites with real history, clean structure and human-checked content. Buy one to test, or in bulk for competitive pages.' },
-    pbn_niche: { name: 'Niche PBN Links', short: 'Niche PBN', report: 'pbn', blurb: '5 permanent homepage links per package on zero-footprint sites (unique IPs, controlled outbound links, max 1 external link per post). Grey niches covered.' },
-    press_release: { name: 'Press Release', short: 'Press Release', report: 'pr', blurb: 'A ~1,000-word press release written and distributed to 300–350 news and media placements, with a full published-URL report.' }
+    // per_link: the price is for ONE link – the client picks how many (quantity = number of links)
+    pbn: { name: 'PBN Links', short: 'PBN', report: 'pbn', per_link: true, blurb: 'Permanent do-follow links from our private blog network – unique content, unique IPs and zero footprints. Priced per link: choose how many you need.' },
+    press_release: { name: 'Press Release', short: 'Press Release', report: 'pr', blurb: 'Up to 700 words of unique, optimized content, approved by you before syndication, then distributed to 400+ media sites with up to 2 contextual links.' },
+    // Retired (Dec 2026) – kept only so older orders still show their category name
+    pbn_network: { name: 'Premium PBN Network', short: 'PBN Network', report: 'pbn', blurb: '' },
+    pbn_niche: { name: 'Niche PBN Links', short: 'Niche PBN', report: 'pbn', blurb: '' }
 };
 
-/** Seed catalog (first start only – after that admin edits prices / text) */
+const PBN_FEATURES = (da, sites) => [`DA ${da}+ (Domain Authority)`, sites, 'Do-follow link', 'Unique content', "Hosted on unique IP's", 'Zero footprints', 'Permanent post', '100% safe'];
+const PR_FEATURES = (outlets) => ['Up to 700 words of unique content', 'Approval before syndication', outlets, 'Distributed to 400+ media sites', 'Up to 2 contextual links', 'Optimized content & titles', 'NAP, bio and logo included'];
+
+/** Seed catalog (inserted once – after that admin edits prices / text) */
 const SEED = [
-    { code: 'pbn-net-basic', category: 'pbn_network', tier: 'Basic', name: '1 × Premium PBN Link', price: 9, links: 1, delivery_days: 10, sort: 1,
-        features: ['1 placement to test us – zero risk', 'DA 20+ site from our vetted network', 'Human-checked content', 'Live URL delivered', '1 revision'] },
-    { code: 'pbn-net-standard', category: 'pbn_network', tier: 'Standard', name: '20 × Premium PBN Links', price: 162, links: 20, delivery_days: 10, sort: 2,
-        features: ['20 × DA 20+ network sites', 'Each on a site with real history and clean structure', 'Natural anchors', 'Human-checked content', 'Live URLs in your report', 'Best for a competitive page', '1 revision'] },
-    { code: 'pbn-net-premium', category: 'pbn_network', tier: 'Premium', name: '50 × Premium PBN Links', price: 365, links: 50, delivery_days: 10, sort: 3,
-        features: ['50 × DA 20+ network sites', 'Controlled, relevant links', 'Best value per link', 'Live URLs in your report', '1 revision'] },
-    { code: 'pbn-niche-basic', category: 'pbn_niche', tier: 'Basic', name: '5 Permanent PBN Links – DA 20+', price: 75, links: 5, delivery_days: 7, sort: 4,
-        features: ['5 permanent PBN links', 'DA 20+ (Domain Authority)', 'Multi-niche sites', 'Do-follow backlinks', '100% unique, original, relevant content'] },
-    { code: 'pbn-niche-standard', category: 'pbn_niche', tier: 'Standard', name: '5 Permanent PBN Links – DA 50+', price: 99, links: 5, delivery_days: 7, sort: 5,
-        features: ['5 permanent PBN links', 'DA 50+ (Domain Authority)', 'Multi-niche sites', 'Do-follow backlinks', '100% unique, original, relevant content'] },
-    { code: 'pbn-niche-premium', category: 'pbn_niche', tier: 'Premium', name: '5 Niche-Relevant PBN Links – DA 50+', price: 125, links: 5, delivery_days: 7, sort: 6,
-        features: ['5 permanent PBN links', 'DA 50+ (Domain Authority)', 'Niche-relevant sites', 'Do-follow backlinks', '100% unique, original, relevant content'] },
-    { code: 'pr-1000', category: 'press_release', tier: 'Standard', name: 'Press Release + 1,000-Word Article', price: 95, links: 300, delivery_days: 10, sort: 7,
-        features: ['Press release article, about 1,000 words', 'Distributed to 300–350 placement URLs', 'Published URL report', 'Delivered in 7–10 days'] }
+    { code: 'pbn-budget', category: 'pbn', tier: 'Budget', name: 'Budget PBN Links', price: 15, links: 1, delivery_days: 7, sort: 1, features: PBN_FEATURES(30, 'From multi-niche sites') },
+    { code: 'pbn-advanced', category: 'pbn', tier: 'Advanced', name: 'Advanced PBN Links', price: 20, links: 1, delivery_days: 7, sort: 2, features: PBN_FEATURES(50, 'From multi-niche sites') },
+    { code: 'pbn-premium', category: 'pbn', tier: 'Premium', name: 'Premium PBN Links', price: 25, links: 1, delivery_days: 7, sort: 3, features: PBN_FEATURES(50, 'From niche-relevant sites') },
+    { code: 'pr-popular', category: 'press_release', tier: 'Popular', name: 'Popular', price: 99, links: 400, delivery_days: 10, sort: 4, features: PR_FEATURES('Digital Journal') },
+    { code: 'pr-authority', category: 'press_release', tier: 'Authority', name: 'Authority', price: 155, links: 400, delivery_days: 10, sort: 5, features: PR_FEATURES('Digital Journal and Benzinga') },
+    { code: 'pr-ultimate', category: 'press_release', tier: 'Ultimate', name: 'Ultimate', price: 255, links: 400, delivery_days: 10, sort: 6, features: PR_FEATURES('Digital Journal, Benzinga, AP News and Fox affiliate') }
 ];
+/** Old packages – switched off (not deleted: older orders and plans still point at them) */
+const RETIRED = ['pbn-net-basic', 'pbn-net-standard', 'pbn-net-premium', 'pbn-niche-basic', 'pbn-niche-standard', 'pbn-niche-premium', 'pr-1000'];
 
 let ready = null;
 const ensureSchema = () => (ready = ready || (async () => {
@@ -54,6 +54,7 @@ const ensureSchema = () => (ready = ready || (async () => {
             [p.code, p.category, p.tier, p.name, p.price, p.links, p.delivery_days, JSON.stringify(p.features), p.sort]
         );
     }
+    await query(`UPDATE marketplace_packages SET active = FALSE, updated_at = NOW() WHERE code = ANY($1) AND active`, [RETIRED]);
     await query(`
         CREATE TABLE IF NOT EXISTS marketplace_package_orders (
             id SERIAL PRIMARY KEY,
@@ -85,7 +86,8 @@ const ensureSchema = () => (ready = ready || (async () => {
 
 const rowOut = (p) => ({
     code: p.code, category: p.category, category_name: CATEGORIES[p.category]?.name || p.category, tier: p.tier, name: p.name,
-    price: Number(p.price), links: p.links, delivery_days: p.delivery_days, features: p.features || [], active: p.active, sort: p.sort
+    price: Number(p.price), links: p.links, delivery_days: p.delivery_days, features: p.features || [], active: p.active, sort: p.sort,
+    per_link: !!CATEGORIES[p.category]?.per_link
 });
 
 /** All packages (active only unless all = true), in display order */
