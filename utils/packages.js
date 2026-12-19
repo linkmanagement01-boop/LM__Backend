@@ -82,6 +82,21 @@ const ensureSchema = () => (ready = ready || (async () => {
         )`);
     await query(`CREATE INDEX IF NOT EXISTS mp_pkg_orders_client_idx ON marketplace_package_orders (client_user_id, created_at DESC)`);
     await query(`CREATE INDEX IF NOT EXISTS mp_pkg_orders_status_idx ON marketplace_package_orders (status, created_at DESC)`);
+    // Packages wait in the cart next to sites and are paid in the same checkout
+    await query(`
+        CREATE TABLE IF NOT EXISTS marketplace_cart_packages (
+            id SERIAL PRIMARY KEY,
+            client_user_id INT NOT NULL,
+            package_code VARCHAR(40) NOT NULL,
+            quantity INT NOT NULL DEFAULT 1,
+            target_url TEXT NOT NULL,
+            keywords TEXT,
+            anchors TEXT,
+            notes TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`);
+    await query(`CREATE INDEX IF NOT EXISTS mp_cart_packages_client_idx ON marketplace_cart_packages (client_user_id, created_at)`);
 })().catch(err => { ready = null; throw err; }));
 
 const rowOut = (p) => ({
