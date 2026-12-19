@@ -1667,6 +1667,12 @@ const confirmSitesExcel = async (req, res, next) => {
         let replaced = 0;
         let ignored = 0;
         const importErrors = [];
+        // Emails from this sheet that have no blogger account yet (their sites were parked on admin)
+        const noAccountEmails = new Map();
+        const noteNoAccount = (email, bloggerId) => {
+            const e = String(email || '').trim();
+            if (e && !bloggerId && !noAccountEmails.has(e.toLowerCase())) noAccountEmails.set(e.toLowerCase(), e);
+        };
 
         // Helper to resolve blogger ID from email
         const resolveBloggerId = async (email) => {
@@ -1741,6 +1747,7 @@ const confirmSitesExcel = async (req, res, next) => {
                     // Resolve blogger: email lookup → existing owner → admin fallback
                     const emailBloggerId = await resolveBloggerId(site.email);
                     const bloggerId = emailBloggerId || existingBloggerId || req.user.id;
+                    noteNoAccount(site.email, emailBloggerId);
 
                     // Re-insert with correct blogger ID
                     await query(
@@ -1856,9 +1863,23 @@ const confirmSitesExcel = async (req, res, next) => {
                         ]
                     );
                     inserted++;
+                    noteNoAccount(site.email, emailBloggerId);
                 }
             } catch (rowError) {
                 importErrors.push(`${site.root_domain || 'Unknown'}: ${rowError.message}`);
+            }
+        }
+
+        // Automatically create blogger accounts (default password 12345678) for new emails
+        let accountsCreated = [];
+        let accountsSkipped = [];
+        if (noAccountEmails.size > 0) {
+            try {
+                const r = await createBloggerAccountsForEmails([...noAccountEmails.values()]);
+                accountsCreated = r.accounts;
+                accountsSkipped = r.errors;
+            } catch (accErr) {
+                accountsSkipped.push(`Account creation failed: ${accErr.message}`);
             }
         }
 
@@ -1868,7 +1889,10 @@ const confirmSitesExcel = async (req, res, next) => {
                 inserted,
                 replaced,
                 ignored,
-                errors: importErrors
+                errors: importErrors,
+                accounts_created: accountsCreated.length,
+                accounts: accountsCreated,
+                account_errors: accountsSkipped
             }
         });
     } catch (error) {
@@ -1938,30 +1962,27 @@ const getSitesForAccountCreation = async (req, res, next) => {
     }
 };
 
+const ACCOUNT_EMAIL_RE = /^[^\s@,;/]+@[^\s@,;/]+\.[^\s@,;/]+$/;
+
 /**
- * @route   POST /api/admin/sites/create-accounts
- * @desc    Create blogger accounts from pending site emails
- * @access  Admin only
+ * Create blogger accounts for site emails that have none (default password 12345678),
+ * link their sites to the new blogger and move open admin-held order items to them.
+ * Used automatically after every admin Excel import.
  */
-const createAccountsFromSites = async (req, res, next) => {
-    try {
-        const { emails } = req.body;
-
-        if (!emails || !Array.isArray(emails) || emails.length === 0) {
-            return res.status(400).json({
-                error: 'Validation Error',
-                message: 'Please provide an array of emails'
-            });
-        }
-
+async function createBloggerAccountsForEmails(emails) {
         const defaultPassword = '12345678';
         const hashedPassword = await bcrypt.hash(defaultPassword, 10);
 
         const createdAccounts = [];
         const errors = [];
 
-        for (const email of emails) {
+        for (const rawEmail of emails) {
+            const email = String(rawEmail || '').trim();
             try {
+                if (!ACCOUNT_EMAIL_RE.test(email)) {
+                    errors.push(`${email || '(empty)'}: not a valid single email address - no account created`);
+                    continue;
+                }
                 // Check if user already exists
                 const existingUser = await query(
                     'SELECT id FROM users WHERE LOWER(email) = LOWER($1)',
@@ -2026,6 +2047,27 @@ const createAccountsFromSites = async (req, res, next) => {
                 errors.push(`${email}: ${err.message}`);
             }
         }
+
+        return { accounts: createdAccounts, errors };
+}
+
+/**
+ * @route   POST /api/admin/sites/create-accounts
+ * @desc    (Legacy, page removed) Create blogger accounts from site emails
+ * @access  Admin only
+ */
+const createAccountsFromSites = async (req, res, next) => {
+    try {
+        const { emails } = req.body;
+
+        if (!emails || !Array.isArray(emails) || emails.length === 0) {
+            return res.status(400).json({
+                error: 'Validation Error',
+                message: 'Please provide an array of emails'
+            });
+        }
+
+        const { accounts: createdAccounts, errors } = await createBloggerAccountsForEmails(emails);
 
         res.json({
             message: `Successfully created ${createdAccounts.length} accounts`,
