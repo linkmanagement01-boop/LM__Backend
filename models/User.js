@@ -61,8 +61,10 @@ class User {
             `SELECT u.*, w.balance as wallet_balance 
              FROM users u 
              LEFT JOIN wallets w ON w.user_id = u.id 
-             WHERE u.email = $1`,
-            [email]
+             WHERE LOWER(u.email) = LOWER(TRIM($1))
+             ORDER BY u.id
+             LIMIT 1`,
+            [String(email || '')]
         );
         if (result.rows[0]) {
             const user = result.rows[0];
