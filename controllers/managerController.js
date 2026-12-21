@@ -3008,7 +3008,10 @@ const getClientOrders = async (req, res, next) => {
         }
 
         if (status) {
-            if (status === 'waiting_approval') {
+            if (status === 'needs_action') {
+                // Everything waiting on the manager: new order, writer finished, blogger submitted
+                whereClause += ` AND co.status <> 'rejected' AND (co.status = 'pending_review' OR (co.status = 'sent_to_writer' AND (SELECT nop.status FROM new_order_processes nop WHERE nop.new_order_id = co.linked_new_order_id ORDER BY nop.id DESC LIMIT 1) = 4) OR EXISTS (SELECT 1 FROM new_order_process_details nopd JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id WHERE nop.new_order_id = co.linked_new_order_id AND nopd.status = 7))`;
+            } else if (status === 'waiting_approval') {
                 // A blogger has submitted the live link – the manager must approve or reject it
                 whereClause += ` AND co.status <> 'rejected' AND EXISTS (SELECT 1 FROM new_order_process_details nopd JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id WHERE nop.new_order_id = co.linked_new_order_id AND nopd.status = 7)`;
             } else if (status === 'pending_review') {
@@ -3074,18 +3077,33 @@ const getClientOrders = async (req, res, next) => {
 const getClientOrderWaitingCounts = async (req, res, next) => {
     try {
         const isManager = (req.user.role || '').toLowerCase() === 'manager';
+        // Site orders waiting on the manager: new (pending review), writer finished, blogger submitted
         const r = await query(
             `SELECT
                 COUNT(*) FILTER (WHERE co.order_type = 'Guest Post')::int AS guest_post,
-                COUNT(*) FILTER (WHERE co.order_type = 'Niche Edit')::int AS niche_edit
+                COUNT(*) FILTER (WHERE co.order_type = 'Niche Edit')::int AS niche_edit,
+                COUNT(*) FILTER (WHERE co.status = 'pending_review')::int AS new_orders,
+                COUNT(*) FILTER (WHERE (co.status = 'sent_to_writer' AND (SELECT nop.status FROM new_order_processes nop WHERE nop.new_order_id = co.linked_new_order_id ORDER BY nop.id DESC LIMIT 1) = 4))::int AS writer_done,
+                COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM new_order_process_details nopd JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id WHERE nop.new_order_id = co.linked_new_order_id AND nopd.status = 7))::int AS blogger_submitted
              FROM client_orders co
-             WHERE co.status <> 'rejected' AND EXISTS (SELECT 1 FROM new_order_process_details nopd JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id WHERE nop.new_order_id = co.linked_new_order_id AND nopd.status = 7)
+             WHERE co.status <> 'rejected'
+               AND (co.status = 'pending_review' OR (co.status = 'sent_to_writer' AND (SELECT nop.status FROM new_order_processes nop WHERE nop.new_order_id = co.linked_new_order_id ORDER BY nop.id DESC LIMIT 1) = 4) OR EXISTS (SELECT 1 FROM new_order_process_details nopd JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id WHERE nop.new_order_id = co.linked_new_order_id AND nopd.status = 7))
                ${isManager ? 'AND co.assigned_to = $1' : ''}`,
             isManager ? [req.user.id] : []
         );
+        // New package orders (not assigned to one manager – every manager and admin sees them)
+        let packages = 0;
+        try {
+            const p = await query(`SELECT COUNT(*)::int AS n FROM marketplace_package_orders WHERE status = 'placed'`);
+            packages = p.rows[0]?.n || 0;
+        } catch (e) { packages = 0; }
         const row = r.rows[0] || {};
         const guest_post = row.guest_post || 0, niche_edit = row.niche_edit || 0;
-        res.json({ guest_post, niche_edit, total: guest_post + niche_edit });
+        res.json({
+            guest_post, niche_edit, packages,
+            total: guest_post + niche_edit + packages,
+            new_orders: row.new_orders || 0, writer_done: row.writer_done || 0, blogger_submitted: row.blogger_submitted || 0
+        });
     } catch (error) {
         next(error);
     }
