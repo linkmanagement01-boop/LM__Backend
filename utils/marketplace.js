@@ -81,6 +81,8 @@ const ensureSchema = () => (schemaReady = schemaReady || (async () => {
             ADD COLUMN IF NOT EXISTS note TEXT,
             ADD COLUMN IF NOT EXISTS post_url TEXT,                 -- NE: existing post the link goes into
             ADD COLUMN IF NOT EXISTS post_title TEXT`);
+    // Niche Edit: 'us' = the client asked us to choose the post (no post_url in the cart)
+    await query(`ALTER TABLE marketplace_cart_items ADD COLUMN IF NOT EXISTS post_by VARCHAR(10)`);
     // Client orders sent to a writer mark which sites the writer must work on (no default: older rows stay NULL = shown)
     await query(`ALTER TABLE new_order_process_details ADD COLUMN IF NOT EXISTS fill_details BOOLEAN`);
     // The same details on the team's order rows

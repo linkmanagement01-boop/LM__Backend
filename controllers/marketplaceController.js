@@ -481,7 +481,7 @@ const cartContents = async (clientId, marketplace) => {
     const items = (await query(
         `SELECT c.id, c.site_id, c.order_type, c.anchor_text, c.target_url, c.created_at,
                 c.content_by, c.doc_url, c.doc_name, c.reference_url, c.title_suggestion, c.word_count, c.category AS brief_category,
-                c.keywords, c.target_country, c.note, c.post_url, c.post_title, c.project_id, pr.domain AS project_domain,
+                c.keywords, c.target_country, c.note, c.post_url, c.post_title, c.post_by, c.project_id, pr.domain AS project_domain,
                 c.fc, ns.root_domain, ns.gp_price AS b_gp, ns.niche_edit_price AS b_ne, ns.fc_gp AS b_fc_gp, ns.fc_ne AS b_fc_ne, ns.da, ns.dr, ns.rd,
                 COALESCE(NULLIF(ns.category, ''), ns.niche) AS category,
                 (ns.id IS NOT NULL AND ${siteListWhere.replace(/ns\./g, 'ns.')}) AS available
@@ -520,7 +520,7 @@ const WRITING_FEES = { 500: 5, 750: 10, 1000: 15 };
 const WORD_COUNTS = Object.keys(WRITING_FEES).map(Number);
 const writingFee = (item) => (item.order_type === 'Guest Post' && item.content_by === 'us' ? (WRITING_FEES[item.word_count] || 0) : 0);
 const DETAIL_FIELDS = ['content_by', 'doc_url', 'doc_name', 'reference_url', 'title_suggestion', 'word_count', 'category',
-    'keywords', 'target_country', 'note', 'post_url', 'post_title'];
+    'keywords', 'target_country', 'note', 'post_url', 'post_title', 'post_by'];
 const hostOf = (url) => { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
 const sameSite = (url, domain) => {
     const h = hostOf(url);
@@ -567,11 +567,15 @@ const cleanCartInput = (body, orderType, site) => {
         } else {
             return { error: 'Please choose who provides the content' };
         }
+    } else if (body.post_by === 'us') {
+        // "Let us choose the post" – the team picks a suitable post on this site
+        f.post_by = 'us';
     } else {
         if (!isHttpUrl(body.post_url)) return { error: 'Please choose the post where your link should go' };
         if (!sameSite(body.post_url, site.root_domain)) return { error: `The post must be on ${site.root_domain}` };
         f.post_url = String(body.post_url).trim().slice(0, 1000);
         f.post_title = txt('post_title', 300);
+        f.post_by = 'client';
     }
     return { fields: f };
 };
@@ -860,7 +864,9 @@ const checkout = async (req, res, next) => {
                 for (const i of rows) {
                     const brief = type === 'Guest Post' && i.content_by === 'us'
                         ? { language: 'English', word_count: i.word_count, writing_fee: i.writing_fee, category: i.brief_category, keywords: i.keywords, target_country: i.target_country, title_suggestion: i.title_suggestion, reference_url: i.reference_url }
-                        : i.reference_url ? { reference_url: i.reference_url } : null;
+                        : (i.reference_url || i.post_by === 'us')
+                            ? { ...(i.reference_url ? { reference_url: i.reference_url } : {}), ...(i.post_by === 'us' ? { choose_post: true } : {}) }
+                            : null;
                     await client.query(
                         `INSERT INTO client_order_details (client_order_id, site_id, target_url, anchor_text, article_title, doc_url, post_url, note,
                                                            fill_details, content_by, brief, price, project_id, created_at)
