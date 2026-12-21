@@ -3196,6 +3196,7 @@ const getClientOrderDetails = async (req, res, next) => {
                     COALESCE(nopd.ourl, cod.post_url) as post_url,
                     COALESCE(nopd.insert_after, cod.insert_after) as insert_after,
                     COALESCE(nopd.statement, cod.insert_statement) as insert_statement,
+                    to_jsonb(cod)->>'insert_before' AS insert_before,
                     COALESCE(nopd.note, cod.note) as note,
                     nopd.upload_doc_file,
                     nopd.id as process_detail_id,
@@ -3302,6 +3303,10 @@ const updateClientOrder = async (req, res, next) => {
                      d.post_url, d.insert_after, d.insert_statement, d.note,
                      d.id, orderId]
                 );
+                if (d.insert_before !== undefined) {
+                    await query('UPDATE client_order_details SET insert_before = $1 WHERE id = $2 AND client_order_id = $3',
+                        [String(d.insert_before || '').trim() || null, d.id, orderId]);
+                }
 
                 // If linked to a standard order process, update new_order_process_details as well
                 if (linkedNewOrderId) {
@@ -3441,6 +3446,7 @@ const teamNoteFor = (d) => {
         lines.push('CONTENT PROVIDED BY CLIENT – see the doc link');
     }
     if (brief && brief.reference_url) lines.push(`Reference: ${brief.reference_url}`);
+    if (String(d.insert_before || '').trim()) lines.push(`Insert before: ${String(d.insert_before).trim()}`);
     const note = String(d.note || '').trim();
     if (note) lines.push(lines.length ? `Note: ${note}` : note);
     return lines.join('\n');
