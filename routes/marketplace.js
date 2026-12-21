@@ -78,6 +78,9 @@ router.delete('/:marketplace/projects/:id', m.requireClient, m.requireActive, m.
 
 router.get('/:marketplace/cart', m.requireClient, m.requireActive, m.getCart);
 router.post('/:marketplace/cart', m.requireClient, m.requireActive, m.addToCart);
+router.post('/:marketplace/cart/packages', m.requireClient, m.requireActive, m.addPackageToCart);
+router.put('/:marketplace/cart/packages/:id', m.requireClient, m.requireActive, m.updateCartPackage);
+router.delete('/:marketplace/cart/packages/:id', m.requireClient, m.requireActive, m.removeCartPackage);
 router.put('/:marketplace/cart/:id', m.requireClient, m.requireActive, m.updateCartItem);
 router.delete('/:marketplace/cart/:id', m.requireClient, m.requireActive, m.removeCartItem);
 router.post('/:marketplace/checkout', m.requireClient, m.requireActive, m.checkout);

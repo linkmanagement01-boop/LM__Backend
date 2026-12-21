@@ -2983,6 +2983,14 @@ const getClientOrders = async (req, res, next) => {
         const params = [];
         let paramIndex = 1;
 
+        // LinkBrain Orders menu: Guest Post / Niche Edit lists
+        const ORDER_TYPE = { 'guest-post': 'Guest Post', 'niche-edit': 'Niche Edit' }[String(req.query.order_type || '')];
+        if (ORDER_TYPE) {
+            whereClause += ` AND co.order_type = $${paramIndex}`;
+            params.push(ORDER_TYPE);
+            paramIndex++;
+        }
+
         // Restrict to manager's assigned orders if called by a manager
         const userRole = (req.user.role || '').toLowerCase();
         if (userRole === 'manager') {

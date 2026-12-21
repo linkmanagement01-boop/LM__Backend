@@ -46,6 +46,7 @@ router.get('/reports/financial', adminReportController.getFinancialReport);
 // ==================== ORDERS MANAGEMENT (reuse manager functions) ====================
 router.get('/orders', managerController.getOrders);
 router.get('/client-orders', managerController.getClientOrders);
+router.get('/client-orders/:id', managerController.getClientOrderDetails); // read-only view (LinkBrain Orders)
 router.put('/client-orders/:id/reassign', managerController.reassignClientOrder);
 router.get('/orders/:id/details', managerController.getOrderDetails);
 router.patch('/orders/:id', managerController.updateOrder);

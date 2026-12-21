@@ -49,59 +49,95 @@ const listPackages = async (req, res, next) => {
     } catch (error) { next(error); }
 };
 
-/** @route POST /api/marketplace/:marketplace/packages/order { code, quantity, target_url, keywords, anchors, notes } */
+const PRO_REQUIRED = () => ({ error: 'Pro Required', code: 'pro_required', message: `Add $${plans.PRO_PRICE} to your wallet to unlock Pro and place your order` });
+
+/** Checks one package line (cart or direct order) → { error } or { p, quantity, target, keywords, anchors, notes, total } */
+const readPackageInput = async (body) => {
+    await pk.ensureSchema();
+    const p = await pk.get(String(body.code || body.package_code || ''));
+    if (!p || !p.active) return { error: 'This package is not available' };
+    const quantity = Math.min(MAX_QTY, Math.max(1, parseInt(body.quantity) || 1));
+    const target = text(body.target_url, 1000);
+    if (!/^https?:\/\/[^\s/]+\.[^\s]+/i.test(target)) return { error: 'Enter the full page URL the links should point to (https://…)' };
+    const keywords = text(body.keywords, 2000);
+    const anchors = text(body.anchors, 2000);
+    if (!keywords && !anchors) return { error: 'Enter your keywords or anchor texts' };
+    return { p, quantity, target, keywords, anchors, notes: text(body.notes, 3000), total: Math.round(p.price * quantity * 100) / 100 };
+};
+
+/** Inside the checkout transaction (wallet already locked + charged by the caller): the order row + its wallet line */
+const createPackageOrder = async (client, { marketplace, clientId, walletId, input }) => {
+    const { p, quantity, target, keywords, anchors, notes, total } = input;
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const number = `PK-${day}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const o = (await client.query(
+        `INSERT INTO marketplace_package_orders (marketplace, client_user_id, order_number, package_code, package_name, category, quantity, unit_price, total_price,
+                                                 target_url, keywords, anchors, notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+        [marketplace, clientId, number, p.code, p.name, p.category, quantity, p.price, total, target, keywords || null, anchors || null, notes || null]
+    )).rows[0];
+    await client.query(
+        `INSERT INTO wallet_histories (wallet_id, type, price, remarks, status, created_at, updated_at, approved_date)
+         VALUES ($1,'Debit',$2,$3,1,NOW(),NOW(),NOW())`,
+        [walletId, total, `Package order ${number} (${quantity} × ${p.name})`]
+    );
+    return { ...o, delivery_days: p.delivery_days };
+};
+
+/** After the money moved: confirmation email to the client + a notification to every admin / manager */
+const announcePackageOrders = async (clientUser, marketplace, orders) => {
+    if (!orders.length) return;
+    const brand = getBrand(marketplace);
+    const lines = orders.map(o => `<tr><td>${o.order_number}</td><td>${o.quantity} × ${esc(o.package_name)}</td><td>about ${o.delivery_days || 7} days</td><td>${money(o.total_price)}</td></tr>`).join('');
+    sendEmail(clientUser.email, `${orders.length === 1 ? `Order ${orders[0].order_number}` : `${orders.length} package orders`} received – ${brand.name}`, `
+        <h2>Thank you, ${esc(clientUser.name || '')}!</h2>
+        <p>We received your package order${orders.length > 1 ? 's' : ''}. Our team has started – we'll email you the report as soon as each one is delivered.</p>
+        <div class="table-wrap"><table><thead><tr><th>Order</th><th>Package</th><th>Delivery</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table></div>
+        <a href="${brand.url}/orders" class="btn">View my orders →</a>`, { brand }).catch(() => {});
+    const staff = (await query(`SELECT id FROM users WHERE LOWER(role) IN ('admin', 'manager') AND COALESCE(status, 1) = 1`)).rows;
+    for (const o of orders) for (const s of staff) notify(s.id, 'package_order', { title: 'New package order', message: `${o.order_number}: ${o.quantity} × ${o.package_name} (${money(o.total_price)})`, package_order_id: o.id });
+};
+
+/** The client's packages waiting in the cart (priced now – an inactive package can't be checked out) */
+const cartPackages = async (clientId) => {
+    await pk.ensureSchema();
+    const rows = (await query(`SELECT * FROM marketplace_cart_packages WHERE client_user_id = $1 ORDER BY created_at, id`, [clientId])).rows;
+    const out = [];
+    for (const r of rows) {
+        const p = await pk.get(r.package_code);
+        const available = !!(p && p.active);
+        out.push({
+            id: r.id, code: r.package_code, name: p?.name || r.package_code, category: p?.category || null,
+            category_name: pk.CATEGORIES[p?.category]?.name || '', per_link: !!p?.per_link, delivery_days: p?.delivery_days || null,
+            quantity: r.quantity, unit_price: available ? p.price : null, price: available ? Math.round(p.price * r.quantity * 100) / 100 : null,
+            target_url: r.target_url, keywords: r.keywords || '', anchors: r.anchors || '', notes: r.notes || '', available
+        });
+    }
+    return out;
+};
+
+/**
+ * @route POST /api/marketplace/:marketplace/packages/order { code, quantity, target_url, keywords, anchors, notes }
+ * Direct order (older clients). The storefront now adds packages to the cart and pays them in the normal checkout.
+ */
 const orderPackage = async (req, res, next) => {
     try {
-        await pk.ensureSchema();
         const clientId = req.client.id;
-        if (!(await plans.isPro(clientId))) {
-            return res.status(403).json({ error: 'Pro Required', code: 'pro_required', message: `Add $${plans.PRO_PRICE} to your wallet to unlock Pro and place your order` });
-        }
-        const p = await pk.get(String(req.body.code || ''));
-        if (!p || !p.active) return bad(res, 'This package is not available');
-        const quantity = Math.min(MAX_QTY, Math.max(1, parseInt(req.body.quantity) || 1));
-        const target = text(req.body.target_url, 1000);
-        if (!/^https?:\/\/[^\s/]+\.[^\s]+/i.test(target)) return bad(res, 'Enter the full page URL the links should point to (https://…)');
-        const keywords = text(req.body.keywords, 2000);
-        const anchors = text(req.body.anchors, 2000);
-        if (!keywords && !anchors) return bad(res, 'Enter your keywords or anchor texts');
-        const notes = text(req.body.notes, 3000);
-        const total = Math.round(p.price * quantity * 100) / 100;
-
+        if (!(await plans.isPro(clientId))) return res.status(403).json(PRO_REQUIRED());
+        const input = await readPackageInput(req.body);
+        if (input.error) return bad(res, input.error);
         const result = await transaction(async (client) => {
             const wallet = (await client.query(`SELECT id, balance FROM wallets WHERE user_id = $1 ORDER BY id DESC LIMIT 1 FOR UPDATE`, [clientId])).rows[0];
-            if (!wallet || Number(wallet.balance) + 1e-9 < total) {
-                const e = new Error(`Not enough balance: this order is ${money(total)}, your wallet has ${money(wallet?.balance)}. Please add funds.`);
+            if (!wallet || Number(wallet.balance) + 1e-9 < input.total) {
+                const e = new Error(`Not enough balance: this order is ${money(input.total)}, your wallet has ${money(wallet?.balance)}. Please add funds.`);
                 e.statusCode = 400;
                 throw e;
             }
-            await client.query(`UPDATE wallets SET balance = balance - $1, updated_at = NOW() WHERE id = $2`, [total, wallet.id]);
-            const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-            const number = `PK-${day}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-            const o = (await client.query(
-                `INSERT INTO marketplace_package_orders (marketplace, client_user_id, order_number, package_code, package_name, category, quantity, unit_price, total_price,
-                                                         target_url, keywords, anchors, notes)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-                [req.params.marketplace, clientId, number, p.code, p.name, p.category, quantity, p.price, total, target, keywords || null, anchors || null, notes || null]
-            )).rows[0];
-            await client.query(
-                `INSERT INTO wallet_histories (wallet_id, type, price, remarks, status, created_at, updated_at, approved_date)
-                 VALUES ($1,'Debit',$2,$3,1,NOW(),NOW(),NOW())`,
-                [wallet.id, total, `Package order ${number} (${quantity} × ${p.name})`]
-            );
-            return { order: o, balance: Number(wallet.balance) - total };
+            await client.query(`UPDATE wallets SET balance = balance - $1, updated_at = NOW() WHERE id = $2`, [input.total, wallet.id]);
+            const order = await createPackageOrder(client, { marketplace: req.params.marketplace, clientId, walletId: wallet.id, input });
+            return { order, balance: Number(wallet.balance) - input.total };
         });
-
-        const brand = getBrand(req.params.marketplace);
-        sendEmail(req.client.email, `Order ${result.order.order_number} received – ${brand.name}`, `
-            <h2>Thank you, ${esc(req.client.name || '')}!</h2>
-            <p>We received your order <strong>${result.order.order_number}</strong>: <strong>${quantity} × ${esc(p.name)}</strong> (total <strong>${money(total)}</strong>).
-               Our team has started on it – expected delivery in about ${p.delivery_days} days. We'll email you the report when it's ready.</p>
-            <a href="${brand.url}/packages/orders/${result.order.id}" class="btn">View my order →</a>`, { brand }).catch(() => {});
-        // tell the team
-        const staff = (await query(`SELECT id FROM users WHERE LOWER(role) IN ('admin', 'manager') AND COALESCE(status, 1) = 1`)).rows;
-        for (const s of staff) notify(s.id, 'package_order', { title: 'New package order', message: `${result.order.order_number}: ${quantity} × ${p.name} (${money(total)})`, package_order_id: result.order.id });
-
+        await announcePackageOrders(req.client, req.params.marketplace, [result.order]);
         res.status(201).json({ message: 'Order placed', order: clientRow(result.order), wallet_balance: Math.round(result.balance * 100) / 100 });
     } catch (error) {
         if (error.statusCode === 400) return bad(res, error.message);
@@ -256,4 +292,8 @@ const updatePackage = async (req, res, next) => {
     } catch (error) { next(error); }
 };
 
-module.exports = { listPackages, orderPackage, myOrders, myOrder, listOrders, updateOrder, cancelOrder, allPackages, updatePackage };
+module.exports = {
+    listPackages, orderPackage, myOrders, myOrder, listOrders, updateOrder, cancelOrder, allPackages, updatePackage,
+    // used by the cart + checkout (marketplaceController)
+    readPackageInput, createPackageOrder, announcePackageOrders, cartPackages, clientRow, MAX_QTY
+};

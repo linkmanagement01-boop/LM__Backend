@@ -43,6 +43,7 @@ const marketplaceOf = (req) => req.params.marketplace;
 // Bulk domain search (marketplace search bar → "Bulk")
 const BULK_MAX = 30;
 const { cleanDomain: cleanOutreachDomain } = require('./marketplaceOutreachController');
+const pkgOrders = require('./marketplacePackagesController'); // packages in the cart + checkout
 const bad = (res, message, code = 400) => res.status(code).json({ error: 'Validation Error', message });
 
 // ─── Middleware ───────────────────────────────────────────────────────
@@ -258,7 +259,11 @@ const login = async (req, res, next) => {
 const me = async (req, res, next) => {
     try {
         const w = (await query(`SELECT COALESCE(balance, 0) AS balance FROM wallets WHERE user_id = $1 ORDER BY id DESC LIMIT 1`, [req.client.id])).rows[0];
-        const cart = (await query(`SELECT COUNT(*) AS c FROM marketplace_cart_items WHERE client_user_id = $1`, [req.client.id])).rows[0];
+        await require('../utils/packages').ensureSchema(); // cart packages table
+        const cart = (await query(
+            `SELECT (SELECT COUNT(*) FROM marketplace_cart_items WHERE client_user_id = $1) + (SELECT COUNT(*) FROM marketplace_cart_packages WHERE client_user_id = $1) AS c`,
+            [req.client.id]
+        )).rows[0];
         const plan = await plans.getPlan(req.client.id);
         const country = (await query(`SELECT country_code FROM users WHERE id = $1`, [req.client.id])).rows[0]?.country_code || null;
         res.json({ user: { id: req.client.id, name: req.client.name, email: req.client.email, country_code: country }, wallet_balance: Number(w?.balance || 0), cart_count: parseInt(cart.c), plan });
@@ -494,8 +499,11 @@ const cartContents = async (clientId, marketplace) => {
         const { b_gp, b_ne, b_fc_gp, b_fc_ne, ...rest } = r;
         return { ...rest, base_price: base, writing_fee: fee, price: base === null ? null : base + fee, available: !!r.available && base !== null };
     });
-    const total = items.filter(i => i.available).reduce((s, i) => s + i.price, 0);
-    return { items, total: Math.round(total * 100) / 100 };
+    const packages = await pkgOrders.cartPackages(clientId);
+    const sitesTotal = items.filter(i => i.available).reduce((s, i) => s + i.price, 0);
+    const packagesTotal = packages.filter(p => p.available).reduce((s, p) => s + p.price, 0);
+    const round = (n) => Math.round(n * 100) / 100;
+    return { items, packages, count: items.length + packages.length, sites_total: round(sitesTotal), packages_total: round(packagesTotal), total: round(sitesTotal + packagesTotal) };
 };
 
 /** @route GET /api/marketplace/:marketplace/cart */
@@ -637,6 +645,53 @@ const updateCartItem = async (req, res, next) => {
     }
 };
 
+/** @route POST /api/marketplace/:marketplace/cart/packages  { code, quantity, target_url, keywords, anchors, notes } */
+const addPackageToCart = async (req, res, next) => {
+    try {
+        if (!(await plans.isPro(req.client.id))) {
+            return res.status(403).json({ ...PRO_REQUIRED, message: `Add $${plans.PRO_PRICE} to your wallet to unlock Pro and start ordering` });
+        }
+        const input = await pkgOrders.readPackageInput(req.body);
+        if (input.error) return bad(res, input.error);
+        const count = parseInt((await query(`SELECT COUNT(*) AS c FROM marketplace_cart_packages WHERE client_user_id = $1`, [req.client.id])).rows[0].c);
+        if (count >= 20) return bad(res, 'Your cart already has 20 packages – please check out first');
+        await query(
+            `INSERT INTO marketplace_cart_packages (client_user_id, package_code, quantity, target_url, keywords, anchors, notes) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+            [req.client.id, input.p.code, input.quantity, input.target, input.keywords || null, input.anchors || null, input.notes || null]
+        );
+        res.status(201).json({ message: `${input.quantity > 1 ? `${input.quantity} × ` : ''}${input.p.name} added to cart`, ...(await cartContents(req.client.id, marketplaceOf(req))) });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/** @route PUT /api/marketplace/:marketplace/cart/packages/:id  { quantity, target_url, keywords, anchors, notes } */
+const updateCartPackage = async (req, res, next) => {
+    try {
+        const row = (await query(`SELECT * FROM marketplace_cart_packages WHERE id = $1 AND client_user_id = $2`, [parseInt(req.params.id) || 0, req.client.id])).rows[0];
+        if (!row) return bad(res, 'Cart item not found', 404);
+        const input = await pkgOrders.readPackageInput({ ...req.body, code: row.package_code });
+        if (input.error) return bad(res, input.error);
+        await query(
+            `UPDATE marketplace_cart_packages SET quantity = $1, target_url = $2, keywords = $3, anchors = $4, notes = $5, updated_at = NOW() WHERE id = $6`,
+            [input.quantity, input.target, input.keywords || null, input.anchors || null, input.notes || null, row.id]
+        );
+        res.json(await cartContents(req.client.id, marketplaceOf(req)));
+    } catch (error) {
+        next(error);
+    }
+};
+
+/** @route DELETE /api/marketplace/:marketplace/cart/packages/:id */
+const removeCartPackage = async (req, res, next) => {
+    try {
+        await query(`DELETE FROM marketplace_cart_packages WHERE id = $1 AND client_user_id = $2`, [parseInt(req.params.id) || 0, req.client.id]);
+        res.json(await cartContents(req.client.id, marketplaceOf(req)));
+    } catch (error) {
+        next(error);
+    }
+};
+
 // ─── Content upload + Niche Edit post search ──────────────────────────
 
 /** @route POST /api/marketplace/:marketplace/uploads/content  (multipart "file": pdf/doc/docx) → { url, name } */
@@ -731,8 +786,8 @@ const checkout = async (req, res, next) => {
     try {
         const marketplace = marketplaceOf(req);
         const clientId = req.client.id;
-        const { items, total } = await cartContents(clientId, marketplace);
-        if (items.length === 0) return bad(res, 'Your cart is empty');
+        const { items, packages, total, sites_total: sitesTotal } = await cartContents(clientId, marketplace);
+        if (items.length === 0 && packages.length === 0) return bad(res, 'Your cart is empty');
         // Ordering opens with the first $499+ top-up (Pro) – say so before any other cart check
         if (!(await plans.isPro(clientId))) {
             return res.status(403).json({ ...PRO_REQUIRED, message: `Add $${plans.PRO_PRICE} to your wallet to unlock Pro and place your order` });
@@ -741,7 +796,16 @@ const checkout = async (req, res, next) => {
         if (unavailable.length) {
             return bad(res, `Please remove sites that are no longer available: ${unavailable.map(i => i.root_domain || `#${i.site_id}`).join(', ')}`);
         }
-        const inactive = await findInactiveBloggerSites(items.map(i => i.site_id));
+        const gonePackages = packages.filter(p => !p.available);
+        if (gonePackages.length) return bad(res, `Please remove packages that are no longer available: ${gonePackages.map(p => p.name).join(', ')}`);
+        // Re-check every package line with the current price (same rules as adding it)
+        const packageInputs = [];
+        for (const p of packages) {
+            const input = await pkgOrders.readPackageInput({ ...p, code: p.code });
+            if (input.error) return bad(res, `${p.name}: ${input.error} – please edit it in your cart`);
+            packageInputs.push(input);
+        }
+        const inactive = items.length ? await findInactiveBloggerSites(items.map(i => i.site_id)) : [];
         if (inactive.length) return bad(res, `Please remove sites that are no longer available: ${inactive.join(', ')}`);
         const locked = await lockedSiteIds(req, items.map(i => i.site_id));
         if (locked.length) {
@@ -766,11 +830,17 @@ const checkout = async (req, res, next) => {
             }
             await client.query(`UPDATE wallets SET balance = balance - $1, updated_at = NOW() WHERE id = $2`, [total, wallet.id]);
 
+            // Packages: one package order each (own PK- number + wallet line)
+            const packageOrders = [];
+            for (const input of packageInputs) packageOrders.push(await pkgOrders.createPackageOrder(client, { marketplace, clientId, walletId: wallet.id, input }));
+            await client.query(`DELETE FROM marketplace_cart_packages WHERE client_user_id = $1`, [clientId]);
+            if (!items.length) return { orderNumber: null, orderId: null, packageOrders, balance: Number(wallet.balance) - total };
+
             const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
             const orderNumber = `MP-${day}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
             const mOrder = (await client.query(
                 `INSERT INTO marketplace_orders (marketplace, client_user_id, order_number, total_price) VALUES ($1,$2,$3,$4) RETURNING id`,
-                [marketplace, clientId, orderNumber, total]
+                [marketplace, clientId, orderNumber, sitesTotal]
             )).rows[0];
 
             // One client_order per type (and normal / FC) for the team – their flow handles one type + one price list per order
@@ -804,24 +874,29 @@ const checkout = async (req, res, next) => {
             await client.query(
                 `INSERT INTO wallet_histories (wallet_id, type, price, remarks, status, created_at, updated_at, approved_date)
                  VALUES ($1,'Debit',$2,$3,1,NOW(),NOW(),NOW())`,
-                [wallet.id, total, `Order ${orderNumber} (${items.length} site${items.length > 1 ? 's' : ''})`]
+                [wallet.id, sitesTotal, `Order ${orderNumber} (${items.length} site${items.length > 1 ? 's' : ''})`]
             );
             await client.query(`DELETE FROM marketplace_cart_items WHERE client_user_id = $1`, [clientId]);
-            return { orderNumber, orderId: mOrder.id, balance: Number(wallet.balance) - total };
+            return { orderNumber, orderId: mOrder.id, packageOrders, balance: Number(wallet.balance) - total };
         });
 
-        // Confirmation email (after the money moved; a failed email never undoes the order)
+        // Confirmation emails (after the money moved; a failed email never undoes the order)
+        pkgOrders.announcePackageOrders(req.client, marketplace, result.packageOrders).catch(err => console.error('[Checkout] package emails failed:', err.message));
         const brand = mp.getBrand(marketplace);
-        sendEmail(req.client.email, `Order ${result.orderNumber} received – ${brand.name}`, `
+        if (items.length) sendEmail(req.client.email, `Order ${result.orderNumber} received – ${brand.name}`, `
             <h2>Thank you, ${escapeHtml(req.client.name || '')}!</h2>
             <p>We received your order <strong>${result.orderNumber}</strong> for <strong>${items.length}</strong> site${items.length > 1 ? 's' : ''}
-               (total <strong>$${total.toFixed(2)}</strong>). Our team has started working on it – we'll email you as each link goes live.</p>
+               (total <strong>$${sitesTotal.toFixed(2)}</strong>). Our team has started working on it – we'll email you as each link goes live.</p>
             <div class="table-wrap"><table><thead><tr><th>Website</th><th>Type</th><th>Anchor</th><th>Price</th></tr></thead><tbody>
             ${items.map(i => `<tr><td>${escapeHtml(i.root_domain)}</td><td>${i.order_type}</td><td>${escapeHtml(i.anchor_text)}</td><td>$${i.price.toFixed(2)}</td></tr>`).join('')}
             </tbody></table></div>
             <a href="${brand.url}/orders" class="btn">View my order →</a>`, { brand }).catch(() => {});
 
-        res.status(201).json({ message: 'Order placed', order_id: result.orderId, order_number: result.orderNumber, total, wallet_balance: Math.round(result.balance * 100) / 100 });
+        res.status(201).json({
+            message: 'Order placed', order_id: result.orderId, order_number: result.orderNumber, total,
+            package_orders: result.packageOrders.map(o => ({ id: o.id, order_number: o.order_number })),
+            wallet_balance: Math.round(result.balance * 100) / 100
+        });
     } catch (error) {
         if (error.statusCode === 400) return bad(res, error.message);
         next(error);
@@ -853,6 +928,7 @@ const getOrders = async (req, res, next) => {
         const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 20));
         const status = String(req.query.status || '');
         const search = String(req.query.search || '').trim().toLowerCase();
+        const type = ['guest_post', 'niche_edit', 'package'].includes(req.query.type) ? req.query.type : 'all';
 
         const orders = (await query(
             `SELECT id, order_number, total_price::float AS total_price, created_at FROM marketplace_orders
@@ -872,25 +948,54 @@ const getOrders = async (req, res, next) => {
                 _text: [o.order_number, ...mine.flatMap(i => [i.root_domain, i.anchor_text, i.target_url])].join(' ').toLowerCase()
             };
         });
+        // Package orders (PBN / press release) sit in the same list
+        const PACKAGE_STATUS = { placed: 'placed', in_progress: 'in_progress', delivered: 'completed', cancelled: 'cancelled' };
+        await require('../utils/packages').ensureSchema();
+        const packageRows = (await query(
+            `SELECT * FROM marketplace_package_orders WHERE client_user_id = $1 AND marketplace = $2 ORDER BY created_at DESC LIMIT 500`,
+            [req.client.id, marketplaceOf(req)]
+        )).rows.map(pkgOrders.clientRow);
+        for (const p of packageRows) {
+            list.push({
+                kind: 'package', id: p.id, order_number: p.order_number, total_price: p.total_price, created_at: p.created_at,
+                status: PACKAGE_STATUS[p.status] || p.status, package_status: p.status, package_name: p.package_name, category_name: p.category_name,
+                quantity: p.quantity, target_url: p.target_url, report_links: p.report?.rows?.length || 0,
+                site_count: 0, counts: {}, types: { gp: 0, ne: 0 }, domains: [],
+                _text: [p.order_number, p.package_name, p.category_name, p.target_url, p.keywords, p.anchors].join(' ').toLowerCase()
+            });
+        }
+        list.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+        for (const o of list) if (!o.kind) o.kind = 'sites';
+        const typeCounts = {
+            all: list.length,
+            guest_post: list.filter(o => o.types.gp > 0).length,
+            niche_edit: list.filter(o => o.types.ne > 0).length,
+            package: list.filter(o => o.kind === 'package').length
+        };
+        if (type === 'guest_post') list = list.filter(o => o.types.gp > 0);
+        if (type === 'niche_edit') list = list.filter(o => o.types.ne > 0);
+        if (type === 'package') list = list.filter(o => o.kind === 'package');
         if (search) list = list.filter(o => o._text.includes(search));
 
         // Tab counts + headline numbers (before the status filter)
         const tabs = { all: list.length, placed: 0, in_progress: 0, completed: 0, cancelled: 0 };
         for (const o of list) tabs[o.status] = (tabs[o.status] || 0) + 1;
-        const all = list.flatMap(o => byOrder.get(o.id));
+        const all = list.filter(o => o.kind === 'sites').flatMap(o => byOrder.get(o.id));
         const stats = {
             orders: list.length,
             links: all.length,
             live: all.filter(i => i.status === 'live').length,
             in_flight: all.filter(i => ['placed', 'in_progress', 'publishing'].includes(i.status)).length,
-            spent: list.reduce((s, o) => s + o.total_price, 0)
+            spent: list.reduce((s, o) => s + o.total_price, 0),
+            packages: list.filter(o => o.kind === 'package').length,
+            packages_open: list.filter(o => o.kind === 'package' && ['placed', 'in_progress'].includes(o.status)).length
         };
 
         if (tabs[status] !== undefined && status !== 'all') list = list.filter(o => o.status === status);
         const total = list.length;
         res.json({
             orders: list.slice((page - 1) * limit, page * limit).map(({ _text, ...o }) => o),
-            tabs, stats,
+            tabs, stats, types: typeCounts, type,
             pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
         });
     } catch (error) {
@@ -1653,6 +1758,7 @@ module.exports = {
     checkMarketplace, requireClient,
     sendSignupCode, verifySignupCode, login, me,
     getSites, getCategories, getCart, addToCart, updateCartItem, removeCartItem, checkout,
+    addPackageToCart, updateCartPackage, removeCartPackage,
     getOrders, getOrder, getWallet, createPaypalTopup, createRazorpayTopup, verifyRazorpayTopup, razorpayWebhook, getCountries, capturePaypalTopup,
     getNotifications, markNotificationsRead
 };
