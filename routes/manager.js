@@ -117,6 +117,7 @@ router.post('/blogger-submissions/:id/reject', managerController.rejectBloggerSu
 // Get all client orders pending review
 router.get('/client-orders', managerController.getClientOrders);
 // Get client order details
+router.get('/client-orders/waiting-counts', managerController.getClientOrderWaitingCounts);
 router.get('/client-orders/:id', managerController.getClientOrderDetails);
 // Update client order details (manager can edit before pushing)
 router.put('/client-orders/:id', managerController.updateClientOrder);
