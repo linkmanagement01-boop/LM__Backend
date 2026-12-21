@@ -3008,7 +3008,10 @@ const getClientOrders = async (req, res, next) => {
         }
 
         if (status) {
-            if (status === 'pending_review') {
+            if (status === 'waiting_approval') {
+                // A blogger has submitted the live link – the manager must approve or reject it
+                whereClause += ` AND co.status <> 'rejected' AND EXISTS (SELECT 1 FROM new_order_process_details nopd JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id WHERE nop.new_order_id = co.linked_new_order_id AND nopd.status = 7)`;
+            } else if (status === 'pending_review') {
                 whereClause += ` AND co.status = 'pending_review'`;
             } else if (status === 'sent_to_writer') {
                 whereClause += ` AND co.status = 'sent_to_writer' AND (SELECT nop.status FROM new_order_processes nop WHERE nop.new_order_id = co.linked_new_order_id ORDER BY nop.id DESC LIMIT 1) = 3`;
@@ -3057,6 +3060,32 @@ const getClientOrders = async (req, res, next) => {
                 totalPages: Math.ceil(parseInt(countResult.rows[0].total) / limit)
             }
         });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @route   GET /api/manager/client-orders/waiting-counts  (and /api/admin/...)
+ * @desc    LinkBrain orders where a blogger submitted and the manager must approve/reject,
+ *          by type – drives the numbers in the "LinkBrain Orders" menu.
+ *          Managers see their own orders, admins see all.
+ */
+const getClientOrderWaitingCounts = async (req, res, next) => {
+    try {
+        const isManager = (req.user.role || '').toLowerCase() === 'manager';
+        const r = await query(
+            `SELECT
+                COUNT(*) FILTER (WHERE co.order_type = 'Guest Post')::int AS guest_post,
+                COUNT(*) FILTER (WHERE co.order_type = 'Niche Edit')::int AS niche_edit
+             FROM client_orders co
+             WHERE co.status <> 'rejected' AND EXISTS (SELECT 1 FROM new_order_process_details nopd JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id WHERE nop.new_order_id = co.linked_new_order_id AND nopd.status = 7)
+               ${isManager ? 'AND co.assigned_to = $1' : ''}`,
+            isManager ? [req.user.id] : []
+        );
+        const row = r.rows[0] || {};
+        const guest_post = row.guest_post || 0, niche_edit = row.niche_edit || 0;
+        res.json({ guest_post, niche_edit, total: guest_post + niche_edit });
     } catch (error) {
         next(error);
     }
@@ -3741,6 +3770,7 @@ module.exports = {
     uploadProfileImage,
     deleteOrder,
     getClientOrders,
+    getClientOrderWaitingCounts,
     getClientOrderDetails,
     updateClientOrder,
     rejectClientOrder,
