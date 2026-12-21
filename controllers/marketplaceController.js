@@ -560,8 +560,7 @@ const cleanCartInput = (body, orderType, site) => {
             if (!WORD_COUNTS.includes(f.word_count)) return { error: 'Please choose a word count' };
             f.category = txt('category', 100);
             if (!f.category) return { error: 'Please choose a category' };
-            f.keywords = txt('keywords', 300);
-            if (!f.keywords) return { error: 'Please enter at least one keyword' };
+            f.keywords = txt('keywords', 300); // optional – no longer asked on LinkBrain
             f.target_country = txt('target_country', 60);
             if (!f.target_country) return { error: 'Please choose the target audience country' };
             f.title_suggestion = txt('title_suggestion', 200);
