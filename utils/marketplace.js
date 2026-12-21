@@ -97,6 +97,9 @@ const ensureSchema = () => (schemaReady = schemaReady || (async () => {
             ADD COLUMN IF NOT EXISTS insert_before TEXT,
             ADD COLUMN IF NOT EXISTS insert_statement TEXT`);
     await query(`ALTER TABLE client_order_details ADD COLUMN IF NOT EXISTS insert_before TEXT`);
+    // Niche Edit "replace this text with that" (optional, only when the client picked the post)
+    await query(`ALTER TABLE marketplace_cart_items ADD COLUMN IF NOT EXISTS replace_text TEXT, ADD COLUMN IF NOT EXISTS replace_with TEXT`);
+    await query(`ALTER TABLE client_order_details ADD COLUMN IF NOT EXISTS replace_text TEXT, ADD COLUMN IF NOT EXISTS replace_with TEXT`);
 
     // One marketplace order = what the client sees; behind it one client_order per type for the team
     await query(`
