@@ -82,6 +82,13 @@ const ensureSchema = () => (ready = ready || (async () => {
         )`);
     await query(`CREATE INDEX IF NOT EXISTS mp_pkg_orders_client_idx ON marketplace_package_orders (client_user_id, created_at DESC)`);
     await query(`CREATE INDEX IF NOT EXISTS mp_pkg_orders_status_idx ON marketplace_package_orders (status, created_at DESC)`);
+    // Press Release: the release (title + doc) sent to our distribution partner
+    await query(`
+        ALTER TABLE marketplace_package_orders
+            ADD COLUMN IF NOT EXISTS partner_doc_url TEXT,
+            ADD COLUMN IF NOT EXISTS partner_sent_to TEXT,
+            ADD COLUMN IF NOT EXISTS partner_sent_by INT,
+            ADD COLUMN IF NOT EXISTS partner_sent_at TIMESTAMPTZ`);
     // Packages wait in the cart next to sites and are paid in the same checkout
     await query(`
         CREATE TABLE IF NOT EXISTS marketplace_cart_packages (
