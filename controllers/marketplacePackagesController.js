@@ -39,6 +39,8 @@ const prFields = (r) => ({
     reference_url: r.brief?.reference_url || '', image_url: r.image_url || '', video_url: r.video_url || '', map_url: r.map_url || '',
     ...Object.fromEntries(Object.keys(COMPANY_FIELDS).map(k => [k, r.company?.[k] || '']))
 });
+/** Press Release distribution partner – the release goes to them by email ("Send to Rajbir") */
+const PR_PARTNER = { name: 'Rajbir', email: process.env.PR_PARTNER_EMAIL || 'beingrajbhir@gmail.com' };
 const prWritingFee = (contentBy, quantity) => (contentBy === 'us' ? PR_WRITING_FEE * quantity : 0);
 
 const notify = (userId, type, data) => query(
@@ -231,7 +233,8 @@ const STAFF_SELECT = `SELECT o.*, u.name AS client_name, u.email AS client_email
                       FROM marketplace_package_orders o LEFT JOIN users u ON u.id = o.client_user_id LEFT JOIN users s ON s.id = o.updated_by`;
 const staffRow = (o) => ({ ...clientRow(o), report: o.report || null, report_note: o.report_note || '', cancelled_reason: o.cancelled_reason || '',
     client_id: o.client_user_id, client_name: o.client_name, client_email: o.client_email, marketplace: o.marketplace,
-    updated_by_name: o.updated_by_name || null, updated_at: o.updated_at });
+    updated_by_name: o.updated_by_name || null, updated_at: o.updated_at,
+    partner_doc_url: o.partner_doc_url || '', partner_sent_to: o.partner_sent_to || '', partner_sent_at: o.partner_sent_at || null, partner_name: PR_PARTNER.name });
 const getStaffOrder = async (id) => (await query(`${STAFF_SELECT} WHERE o.id = $1`, [parseInt(id) || 0])).rows[0];
 
 /** @route GET /api/admin|manager/package-orders?status&search&page */
@@ -330,6 +333,61 @@ const cancelOrder = async (req, res, next) => {
     } catch (error) { next(error); }
 };
 
+/** The email to the PR partner: title + doc link, the package's distribution points, then the order details */
+const partnerEmailHtml = (o, title, doc, points) => {
+    const c = o.company || {};
+    const b = o.brief || {};
+    const link = (u) => (u ? `<a href="${esc(u)}">${esc(u)}</a>` : ''); // empty rows are left out
+    const rows = [
+        ['Order', o.order_number],
+        ['Package', `Press Release – ${o.package_name}${o.quantity > 1 ? ` (× ${o.quantity})` : ''}`],
+        ['Website / page the release is about', link(o.target_url), true],
+        ['Brand name / anchor', o.anchors || '—'],
+        ['Company name', c.company_name], ['Contact person', c.contact_person], ['Email', c.contact_email], ['Phone', c.company_phone],
+        ['Company website', link(c.company_website), true], ['Country', c.company_country], ['Address', c.company_address],
+        ['Category', b.category], ['Target audience', b.target_country],
+        ['Image', link(o.image_url), true], ['Video', link(o.video_url), true], ['Map', link(o.map_url), true],
+        ['Notes', o.notes]
+    ].filter(([, v]) => v);
+    return `
+        <h2>${esc(title)}</h2>
+        <p><strong>Doc link:</strong> <a href="${esc(doc)}">${esc(doc)}</a></p>
+        ${points.length ? `<ul>${points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+        <h3>Order details</h3>
+        <div class="table-wrap"><table><tbody>${rows.map(([k, v, html]) => `<tr><td><strong>${esc(k)}</strong></td><td>${html ? v : esc(v)}</td></tr>`).join('')}</tbody></table></div>`;
+};
+
+/**
+ * @route POST /api/admin|manager/package-orders/:id/send-partner { title, doc_url }
+ * Press Release: email the release (title + doc link) and the order details to our distribution partner.
+ * Saves the title (in the report) + doc link, and moves a new order to "in progress". Can be sent again.
+ */
+const sendToPartner = async (req, res, next) => {
+    try {
+        await pk.ensureSchema();
+        const o = await getStaffOrder(req.params.id);
+        if (!o) return bad(res, 'Order not found', 404);
+        if (o.category !== 'press_release') return bad(res, 'Only press release orders are sent to ' + PR_PARTNER.name);
+        if (o.status === 'cancelled') return bad(res, 'This order was cancelled');
+        const title = text(req.body.title, 300);
+        if (!title) return bad(res, 'Enter the press release title');
+        const doc = text(req.body.doc_url, 1000);
+        if (!isUrl(doc)) return bad(res, 'Enter the doc link (https://…)');
+        const features = (await pk.get(o.package_code))?.features || [];
+        const points = [features.find(f => /digital journal|benzinga|ap news|fox/i.test(f)), features.find(f => /distributed to/i.test(f))].filter(Boolean);
+        const sent = await sendEmail(PR_PARTNER.email, `Press release: ${title} (${o.order_number})`, partnerEmailHtml(o, title, doc, points));
+        if (!sent) return bad(res, `The email to ${PR_PARTNER.name} could not be sent – please try again`, 502);
+        const report = { kind: 'pr', rows: [], ...(o.report || {}), title };
+        await query(
+            `UPDATE marketplace_package_orders SET report = $1, partner_doc_url = $2, partner_sent_to = $3, partner_sent_by = $4, partner_sent_at = NOW(),
+                    status = CASE WHEN status = 'placed' THEN 'in_progress' ELSE status END, updated_by = $4, updated_at = NOW()
+             WHERE id = $5`,
+            [JSON.stringify(report), doc, PR_PARTNER.email, req.user.id, o.id]
+        );
+        res.json({ message: `Sent to ${PR_PARTNER.name}`, order: staffRow(await getStaffOrder(o.id)) });
+    } catch (error) { next(error); }
+};
+
 /** @route GET /api/admin|manager/packages – every package incl. inactive */
 const allPackages = async (req, res, next) => {
     try { res.json({ packages: await pk.list({ all: true }), categories: pk.CATEGORIES }); } catch (error) { next(error); }
@@ -354,7 +412,7 @@ const updatePackage = async (req, res, next) => {
 };
 
 module.exports = {
-    listPackages, orderPackage, myOrders, myOrder, listOrders, updateOrder, cancelOrder, allPackages, updatePackage,
+    listPackages, orderPackage, myOrders, myOrder, listOrders, updateOrder, cancelOrder, sendToPartner, allPackages, updatePackage,
     // used by the cart + checkout (marketplaceController)
     readPackageInput, createPackageOrder, announcePackageOrders, cartPackages, clientRow, MAX_QTY, PR_COLUMNS, PR_WRITING_FEE, prSqlValue
 };
