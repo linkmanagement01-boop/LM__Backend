@@ -88,7 +88,12 @@ const ensureSchema = () => (ready = ready || (async () => {
             ADD COLUMN IF NOT EXISTS partner_doc_url TEXT,
             ADD COLUMN IF NOT EXISTS partner_sent_to TEXT,
             ADD COLUMN IF NOT EXISTS partner_sent_by INT,
-            ADD COLUMN IF NOT EXISTS partner_sent_at TIMESTAMPTZ`);
+            ADD COLUMN IF NOT EXISTS partner_sent_at TIMESTAMPTZ,
+            ADD COLUMN IF NOT EXISTS partner_sheet_id TEXT,
+            ADD COLUMN IF NOT EXISTS partner_sheet_url TEXT,
+            ADD COLUMN IF NOT EXISTS partner_token TEXT,
+            ADD COLUMN IF NOT EXISTS partner_done_at TIMESTAMPTZ`);
+    await query(`CREATE INDEX IF NOT EXISTS mp_pkg_orders_partner_token_idx ON marketplace_package_orders (partner_token)`);
     // Packages wait in the cart next to sites and are paid in the same checkout
     await query(`
         CREATE TABLE IF NOT EXISTS marketplace_cart_packages (

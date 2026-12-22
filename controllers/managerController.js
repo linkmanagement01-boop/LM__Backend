@@ -3094,7 +3094,8 @@ const getClientOrderWaitingCounts = async (req, res, next) => {
         // New package orders (not assigned to one manager – every manager and admin sees them)
         let packages = 0;
         try {
-            const p = await query(`SELECT COUNT(*)::int AS n FROM marketplace_package_orders WHERE status = 'placed'`);
+            // new orders + press releases the partner marked done (ready to review and deliver)
+            const p = await query(`SELECT COUNT(*)::int AS n FROM marketplace_package_orders WHERE status = 'placed' OR (status = 'in_progress' AND partner_done_at IS NOT NULL)`);
             packages = p.rows[0]?.n || 0;
         } catch (e) { packages = 0; }
         const row = r.rows[0] || {};
