@@ -1550,7 +1550,8 @@ const getProfile = async (req, res, next) => {
     }
 };
 
-/** @route PUT /api/marketplace/:marketplace/profile  { name, country_code, mobile_number, whatsapp, skype, address } (email can't change) */
+/** @route PUT /api/marketplace/:marketplace/profile  { name, country_code, mobile_number, whatsapp, skype?, address } (email can't change)
+ *  LinkBrain: WhatsApp is required; Skype is no longer asked (left as it is when not sent). */
 const updateProfile = async (req, res, next) => {
     try {
         const v = {};
@@ -1558,13 +1559,17 @@ const updateProfile = async (req, res, next) => {
         if (v.name.length < 2) return bad(res, 'Please enter your name (at least 2 characters)');
         if (v.name.length > 100) return bad(res, 'Name is too long');
         for (const f of ['mobile_number', 'whatsapp', 'skype']) if (v[f].length > 50) return bad(res, 'Contact details are too long');
+        if (marketplaceOf(req) === 'whitelabel' && (!/^[+\d\s().-]+$/.test(v.whatsapp) || v.whatsapp.replace(/\D/g, '').length < 6)) {
+            return bad(res, 'Please enter your WhatsApp number (with country code)');
+        }
+        const skype = req.body.skype === undefined ? null : v.skype; // not sent → keep what is saved
         if (v.address.length > 500) return bad(res, 'Address is too long');
         const country = cleanCountry(req.body.country_code);
         if (!country) return bad(res, 'Please choose your country');
         const u = (await query(
-            `UPDATE users SET name = $1, mobile_number = NULLIF($2, ''), whatsapp = NULLIF($3, ''), skype = NULLIF($4, ''), address = NULLIF($5, ''), country_code = $7, updated_at = NOW()
+            `UPDATE users SET name = $1, mobile_number = NULLIF($2, ''), whatsapp = NULLIF($3, ''), skype = CASE WHEN $4::text IS NULL THEN skype ELSE NULLIF($4, '') END, address = NULLIF($5, ''), country_code = $7, updated_at = NOW()
              WHERE id = $6 RETURNING id, name, email, mobile_number, whatsapp, skype, address, country_code, created_at, last_login`,
-            [v.name, v.mobile_number, v.whatsapp, v.skype, v.address, req.client.id, country]
+            [v.name, v.mobile_number, v.whatsapp, skype, v.address, req.client.id, country]
         )).rows[0];
         res.json({ message: 'Profile saved', profile: u });
     } catch (error) {
