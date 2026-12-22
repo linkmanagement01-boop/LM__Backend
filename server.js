@@ -161,7 +161,7 @@ io.on('connection', (socket) => {
 // Export io for use in controllers
 module.exports.io = io;
 
-app.use(cors({
+const corsMiddleware = cors({
   origin: function (origin, callback) {
     if (isOriginAllowed(origin)) {
       return callback(null, true);
@@ -171,7 +171,10 @@ app.use(cors({
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
-}));
+});
+// The press release partner's "Done" page is an HTML form served by this API itself: its button posts back
+// to the API's own address (Origin = the API domain), which is not a website origin – no CORS check there.
+app.use((req, res, next) => (req.path.startsWith('/api/public/pr-partner/') ? next() : corsMiddleware(req, res, next)));
 
 // Security Headers
 app.use(helmet({
