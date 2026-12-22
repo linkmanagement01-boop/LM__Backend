@@ -24,11 +24,20 @@ const MIN_PER_LINK_QTY = 5; // PBN: at least 5 links per order
 const PR_WRITING_FEE = 5; // Press Release "Write the content for me" – per release
 const isUrl = (v) => /^https?:\/\/[^\s/]+\.[^\s]+/i.test(String(v ?? '').trim());
 /** Press Release extras as stored (cart + order rows) */
-const PR_COLUMNS = ['content_by', 'doc_url', 'doc_name', 'brief', 'image_url', 'video_url', 'map_url'];
+const PR_COLUMNS = ['content_by', 'doc_url', 'doc_name', 'brief', 'image_url', 'video_url', 'map_url', 'company'];
+const JSON_COLUMNS = ['brief', 'company'];
+/** Press Release company details (all required): body key → [label, max length] */
+const COMPANY_FIELDS = {
+    company_name: ['Company name', 200], company_phone: ['Phone', 40], contact_person: ['Contact person', 150],
+    contact_email: ['Email', 200], company_website: ['Website', 500], company_address: ['Address', 500], company_country: ['Country', 80]
+};
+/** A PR column value ready for SQL (JSON columns stringified) */
+const prSqlValue = (pr, k) => (JSON_COLUMNS.includes(k) && pr[k] ? JSON.stringify(pr[k]) : pr[k]);
 const prFields = (r) => ({
     content_by: r.content_by || null, doc_url: r.doc_url || '', doc_name: r.doc_name || '',
     content_category: r.brief?.category || '', target_country: r.brief?.target_country || '', title_suggestion: r.brief?.title_suggestion || '',
-    reference_url: r.brief?.reference_url || '', image_url: r.image_url || '', video_url: r.video_url || '', map_url: r.map_url || ''
+    reference_url: r.brief?.reference_url || '', image_url: r.image_url || '', video_url: r.video_url || '', map_url: r.map_url || '',
+    ...Object.fromEntries(Object.keys(COMPANY_FIELDS).map(k => [k, r.company?.[k] || '']))
 });
 const prWritingFee = (contentBy, quantity) => (contentBy === 'us' ? PR_WRITING_FEE * quantity : 0);
 
@@ -101,6 +110,14 @@ const readPackageInput = async (body) => {
         if (pr.video_url && !isUrl(pr.video_url)) return { error: 'Video link must start with http:// or https://' };
         pr.map_url = text(body.map_url, 1000) || null;
         if (pr.map_url && !isUrl(pr.map_url)) return { error: 'Map link must start with http:// or https://' };
+        pr.company = {};
+        for (const [k, [label, max]] of Object.entries(COMPANY_FIELDS)) {
+            pr.company[k] = text(body[k], max);
+            if (!pr.company[k]) return { error: `Please enter the ${label.toLowerCase()} (company details)` };
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pr.company.contact_email)) return { error: 'Please enter a valid email (company details)' };
+        if (!isUrl(pr.company.company_website)) return { error: 'Company website must start with http:// or https://' };
+        if (pr.company.company_phone.replace(/\D/g, '').length < 6) return { error: 'Please enter a valid phone number (company details)' };
     }
     const writingFee = prWritingFee(pr.content_by, quantity);
     return { p, quantity, target, keywords, anchors, notes: text(body.notes, 3000), pr, writingFee,
@@ -115,9 +132,9 @@ const createPackageOrder = async (client, { marketplace, clientId, walletId, inp
     const o = (await client.query(
         `INSERT INTO marketplace_package_orders (marketplace, client_user_id, order_number, package_code, package_name, category, quantity, unit_price, total_price,
                                                  target_url, keywords, anchors, notes, writing_fee, ${PR_COLUMNS.join(', ')})
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+         VALUES (${Array.from({ length: 14 + PR_COLUMNS.length }, (_, i) => `$${i + 1}`).join(',')}) RETURNING *`,
         [marketplace, clientId, number, p.code, p.name, p.category, quantity, p.price, total, target, keywords || null, anchors || null, notes || null,
-            writingFee, ...PR_COLUMNS.map(k => (k === 'brief' && pr[k] ? JSON.stringify(pr[k]) : pr[k]))]
+            writingFee, ...PR_COLUMNS.map(k => prSqlValue(pr, k))]
     )).rows[0];
     await client.query(
         `INSERT INTO wallet_histories (wallet_id, type, price, remarks, status, created_at, updated_at, approved_date)
@@ -339,5 +356,5 @@ const updatePackage = async (req, res, next) => {
 module.exports = {
     listPackages, orderPackage, myOrders, myOrder, listOrders, updateOrder, cancelOrder, allPackages, updatePackage,
     // used by the cart + checkout (marketplaceController)
-    readPackageInput, createPackageOrder, announcePackageOrders, cartPackages, clientRow, MAX_QTY, PR_COLUMNS, PR_WRITING_FEE
+    readPackageInput, createPackageOrder, announcePackageOrders, cartPackages, clientRow, MAX_QTY, PR_COLUMNS, PR_WRITING_FEE, prSqlValue
 };

@@ -668,7 +668,7 @@ const updateCartItem = async (req, res, next) => {
 };
 
 /** Press Release extras of a checked package line, in PR_COLUMNS order */
-const prValues = (input) => pkgOrders.PR_COLUMNS.map(k => (k === 'brief' && input.pr[k] ? JSON.stringify(input.pr[k]) : input.pr[k]));
+const prValues = (input) => pkgOrders.PR_COLUMNS.map(k => pkgOrders.prSqlValue(input.pr, k));
 
 /** @route POST /api/marketplace/:marketplace/cart/packages  { code, quantity, target_url, keywords, anchors, notes } */
 const addPackageToCart = async (req, res, next) => {
@@ -682,7 +682,7 @@ const addPackageToCart = async (req, res, next) => {
         if (count >= 20) return bad(res, 'Your cart already has 20 packages – please check out first');
         await query(
             `INSERT INTO marketplace_cart_packages (client_user_id, package_code, quantity, target_url, keywords, anchors, notes, ${pkgOrders.PR_COLUMNS.join(', ')})
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+             VALUES (${Array.from({ length: 7 + pkgOrders.PR_COLUMNS.length }, (_, i) => `$${i + 1}`).join(',')})`,
             [req.client.id, input.p.code, input.quantity, input.target, input.keywords || null, input.anchors || null, input.notes || null, ...prValues(input)]
         );
         res.status(201).json({ message: `${input.quantity > 1 ? `${input.quantity} × ` : ''}${input.p.name} added to cart`, ...(await cartContents(req.client.id, marketplaceOf(req))) });
@@ -700,7 +700,7 @@ const updateCartPackage = async (req, res, next) => {
         if (input.error) return bad(res, input.error);
         await query(
             `UPDATE marketplace_cart_packages SET quantity = $1, target_url = $2, keywords = $3, anchors = $4, notes = $5,
-                ${pkgOrders.PR_COLUMNS.map((c, i) => `${c} = $${i + 6}`).join(', ')}, updated_at = NOW() WHERE id = $13`,
+                ${pkgOrders.PR_COLUMNS.map((c, i) => `${c} = $${i + 6}`).join(', ')}, updated_at = NOW() WHERE id = $${6 + pkgOrders.PR_COLUMNS.length}`,
             [input.quantity, input.target, input.keywords || null, input.anchors || null, input.notes || null, ...prValues(input), row.id]
         );
         res.json(await cartContents(req.client.id, marketplaceOf(req)));

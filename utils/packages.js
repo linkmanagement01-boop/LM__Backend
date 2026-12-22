@@ -107,7 +107,8 @@ const ensureSchema = () => (ready = ready || (async () => {
                 ADD COLUMN IF NOT EXISTS brief JSONB,
                 ADD COLUMN IF NOT EXISTS image_url TEXT,
                 ADD COLUMN IF NOT EXISTS video_url TEXT,
-                ADD COLUMN IF NOT EXISTS map_url TEXT`);
+                ADD COLUMN IF NOT EXISTS map_url TEXT,
+                ADD COLUMN IF NOT EXISTS company JSONB`);
     }
     await query(`ALTER TABLE marketplace_package_orders ADD COLUMN IF NOT EXISTS writing_fee NUMERIC(10,2) NOT NULL DEFAULT 0`);
 })().catch(err => { ready = null; throw err; }));
