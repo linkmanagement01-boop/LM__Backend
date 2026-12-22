@@ -231,6 +231,7 @@ router.get('/package-orders', packageOrders.listOrders);
 router.put('/package-orders/:id', packageOrders.updateOrder);
 router.post('/package-orders/:id/cancel', packageOrders.cancelOrder);
 router.post('/package-orders/:id/send-partner', packageOrders.sendToPartner);
+router.post('/package-orders/:id/import-sheet', packageOrders.importSheet);
 router.get('/packages', packageOrders.allPackages);
 router.put('/packages/:code', packageOrders.updatePackage);
 

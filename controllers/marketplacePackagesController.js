@@ -13,6 +13,7 @@ const plans = require('../utils/marketplacePlan');
 const { sendEmail } = require('../utils/emailService');
 const { getBrand } = require('../utils/marketplace');
 const { notifyRefund } = require('../utils/marketplaceNotify');
+const prSheets = require('../utils/prSheets');
 
 const bad = (res, message, code = 400) => res.status(code).json({ error: 'Validation Error', message });
 const text = (v, max = 255) => String(v ?? '').trim().slice(0, max);
@@ -56,6 +57,7 @@ const clientRow = (o) => ({
     target_url: o.target_url, keywords: o.keywords || '', anchors: o.anchors || '', notes: o.notes || '', status: o.status,
     ...prFields(o), writing_fee: Number(o.writing_fee || 0),
     report: o.status === 'delivered' ? (o.report || null) : null, report_note: o.status === 'delivered' ? (o.report_note || '') : '',
+    report_sheet_url: o.status === 'delivered' ? (o.partner_sheet_url || '') : '',
     delivered_at: o.delivered_at, cancelled_reason: o.status === 'cancelled' ? (o.cancelled_reason || '') : '', created_at: o.created_at
 });
 
@@ -234,10 +236,15 @@ const STAFF_SELECT = `SELECT o.*, u.name AS client_name, u.email AS client_email
 const staffRow = (o) => ({ ...clientRow(o), report: o.report || null, report_note: o.report_note || '', cancelled_reason: o.cancelled_reason || '',
     client_id: o.client_user_id, client_name: o.client_name, client_email: o.client_email, marketplace: o.marketplace,
     updated_by_name: o.updated_by_name || null, updated_at: o.updated_at,
-    partner_doc_url: o.partner_doc_url || '', partner_sent_to: o.partner_sent_to || '', partner_sent_at: o.partner_sent_at || null, partner_name: PR_PARTNER.name });
+    partner_doc_url: o.partner_doc_url || '', partner_sent_to: o.partner_sent_to || '', partner_sent_at: o.partner_sent_at || null, partner_name: PR_PARTNER.name,
+    partner_sheet_url: o.partner_sheet_url || '', partner_done_at: o.partner_done_at || null, sheets_enabled: prSheets.configured(),
+    ready_for_review: o.status === 'in_progress' && !!o.partner_done_at });
 const getStaffOrder = async (id) => (await query(`${STAFF_SELECT} WHERE o.id = $1`, [parseInt(id) || 0])).rows[0];
 
-/** @route GET /api/admin|manager/package-orders?status&search&page */
+/** In progress and the partner clicked Done in the email – waiting for the manager to review + deliver */
+const READY_SQL = `(o.status = 'in_progress' AND o.partner_done_at IS NOT NULL)`;
+
+/** @route GET /api/admin|manager/package-orders?status&search&page  (status: a status, 'ready' or 'needs_action') */
 const listOrders = async (req, res, next) => {
     try {
         await pk.ensureSchema();
@@ -246,6 +253,8 @@ const listOrders = async (req, res, next) => {
         const params = [];
         const where = [];
         if (STATUSES.includes(req.query.status)) { params.push(req.query.status); where.push(`o.status = $${params.length}`); }
+        else if (req.query.status === 'ready') where.push(READY_SQL);
+        else if (req.query.status === 'needs_action') where.push(`(o.status = 'placed' OR ${READY_SQL})`);
         const s = text(req.query.search, 100);
         if (s) { params.push(`%${s}%`); where.push(`(o.order_number ILIKE $${params.length} OR o.target_url ILIKE $${params.length} OR u.name ILIKE $${params.length} OR u.email ILIKE $${params.length} OR o.package_name ILIKE $${params.length})`); }
         const w = where.length ? ` WHERE ${where.join(' AND ')}` : '';
@@ -255,7 +264,12 @@ const listOrders = async (req, res, next) => {
              LIMIT ${limit} OFFSET ${(page - 1) * limit}`, params
         )).rows;
         const counts = Object.fromEntries((await query(`SELECT status, COUNT(*)::int AS c FROM marketplace_package_orders GROUP BY status`)).rows.map(r => [r.status, r.c]));
-        res.json({ orders: rows.map(staffRow), counts: Object.fromEntries(STATUSES.map(k => [k, counts[k] || 0])), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+        const ready = (await query(`SELECT COUNT(*)::int AS c FROM marketplace_package_orders o WHERE ${READY_SQL}`)).rows[0].c;
+        res.json({
+            orders: rows.map(staffRow), counts: Object.fromEntries(STATUSES.map(k => [k, counts[k] || 0])),
+            extra_counts: { ready, needs_action: (counts.placed || 0) + ready },
+            pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+        });
     } catch (error) { next(error); }
 };
 
@@ -295,11 +309,15 @@ const updateOrder = async (req, res, next) => {
         );
         if (b.deliver && o.status !== 'delivered') {
             const brand = getBrand(o.marketplace);
+            if (o.partner_sheet_id && prSheets.configured()) {
+                await prSheets.shareView(o.partner_sheet_id).catch(e => console.error('PR sheet share (view) failed:', o.order_number, e.message));
+            }
             notify(o.client_user_id, 'package_delivered', { title: 'Your order is delivered', message: `${o.package_name} (${o.order_number}) – ${report.rows.length} links in your report.`, package_order_id: o.id });
             sendEmail(o.client_email, `✅ ${o.package_name} delivered – ${brand.name}`, `
                 <h2>Your order is ready${o.client_name ? `, ${esc(o.client_name)}` : ''}!</h2>
                 <p>We delivered <strong>${esc(o.package_name)}</strong> (order <strong>${o.order_number}</strong>) for <strong>${esc(o.target_url)}</strong>.
                    Your report has <strong>${report.rows.length}</strong> live link${report.rows.length > 1 ? 's' : ''}.</p>
+                ${o.partner_sheet_url ? `<p><strong>Report sheet:</strong> <a href="${esc(o.partner_sheet_url)}">${esc(o.partner_sheet_url)}</a></p>` : ''}
                 <a href="${brand.url}/packages/orders/${o.id}" class="btn">View the report →</a>`, { brand }).catch(() => {});
         }
         res.json({ message: b.deliver ? 'Delivered – the client can see the report now' : 'Saved', order: staffRow(await getStaffOrder(o.id)) });
@@ -334,7 +352,7 @@ const cancelOrder = async (req, res, next) => {
 };
 
 /** The email to the PR partner: title + doc link, the package's distribution points, then the order details */
-const partnerEmailHtml = (o, title, doc, points) => {
+const partnerEmailHtml = (o, title, doc, points, sheetUrl = '', doneUrl = '') => {
     const c = o.company || {};
     const b = o.brief || {};
     const link = (u) => (u ? `<a href="${esc(u)}">${esc(u)}</a>` : ''); // empty rows are left out
@@ -353,6 +371,9 @@ const partnerEmailHtml = (o, title, doc, points) => {
         <h2>${esc(title)}</h2>
         <p><strong>Doc link:</strong> <a href="${esc(doc)}">${esc(doc)}</a></p>
         ${points.length ? `<ul>${points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+        ${sheetUrl ? `<p><strong>Report sheet:</strong> <a href="${esc(sheetUrl)}">${esc(sheetUrl)}</a></p>
+        <p>Please add every published link to the sheet (column B, one per row). When you have finished, click Done:</p>
+        <p><a href="${esc(doneUrl)}" class="btn">✅ Done – links added</a></p>` : ''}
         <h3>Order details</h3>
         <div class="table-wrap"><table><tbody>${rows.map(([k, v, html]) => `<tr><td><strong>${esc(k)}</strong></td><td>${html ? v : esc(v)}</td></tr>`).join('')}</tbody></table></div>`;
 };
@@ -375,16 +396,115 @@ const sendToPartner = async (req, res, next) => {
         if (!isUrl(doc)) return bad(res, 'Enter the doc link (https://…)');
         const features = (await pk.get(o.package_code))?.features || [];
         const points = [features.find(f => /digital journal|benzinga|ap news|fox/i.test(f)), features.find(f => /distributed to/i.test(f))].filter(Boolean);
-        const sent = await sendEmail(PR_PARTNER.email, `Press release: ${title} (${o.order_number})`, partnerEmailHtml(o, title, doc, points));
+        // Google Sheet for the published links (same sheet again on a re-send) + the Done link
+        let sheet = null;
+        const token = o.partner_token || crypto.randomBytes(24).toString('hex');
+        if (prSheets.configured()) {
+            try {
+                sheet = await prSheets.createSheet({ sheet_id: o.partner_sheet_id || '', order_number: o.order_number, title,
+                    package_name: `Press Release – ${o.package_name}`, doc_url: doc, partner_email: PR_PARTNER.email });
+            } catch (e) { return bad(res, `The Google Sheet could not be created: ${e.message}`, 502); }
+        }
+        const doneUrl = sheet ? `${publicBase(req)}/api/public/pr-partner/${token}` : '';
+        const sent = await sendEmail(PR_PARTNER.email, `Press release: ${title} (${o.order_number})`, partnerEmailHtml(o, title, doc, points, sheet?.url || '', doneUrl));
         if (!sent) return bad(res, `The email to ${PR_PARTNER.name} could not be sent – please try again`, 502);
         const report = { kind: 'pr', rows: [], ...(o.report || {}), title };
         await query(
             `UPDATE marketplace_package_orders SET report = $1, partner_doc_url = $2, partner_sent_to = $3, partner_sent_by = $4, partner_sent_at = NOW(),
+                    partner_sheet_id = COALESCE($6, partner_sheet_id), partner_sheet_url = COALESCE($7, partner_sheet_url), partner_token = $8, partner_done_at = NULL,
                     status = CASE WHEN status = 'placed' THEN 'in_progress' ELSE status END, updated_by = $4, updated_at = NOW()
              WHERE id = $5`,
-            [JSON.stringify(report), doc, PR_PARTNER.email, req.user.id, o.id]
+            [JSON.stringify(report), doc, PR_PARTNER.email, req.user.id, o.id, sheet?.id || null, sheet?.url || null, token]
         );
-        res.json({ message: `Sent to ${PR_PARTNER.name}`, order: staffRow(await getStaffOrder(o.id)) });
+        res.json({ message: sheet ? `Sent to ${PR_PARTNER.name} with the Google Sheet` : `Sent to ${PR_PARTNER.name}`, order: staffRow(await getStaffOrder(o.id)) });
+    } catch (error) { next(error); }
+};
+
+const publicBase = (req) => {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0];
+    return (process.env.PUBLIC_API_URL || `${proto}://${req.get('host')}`).replace(/\/+$/, '').replace(/\/api$/, '');
+};
+
+/** Read the published links from the partner's sheet into the report. Returns how many links were found (0 = none, nothing saved). */
+const importPartnerSheet = async (o, markDone) => {
+    const d = await prSheets.readSheet(o.partner_sheet_id);
+    const urls = [...new Set((d.urls || []).map(u => text(u, 1000)).filter(u => /^https?:\/\/\S+$/i.test(u) && u !== o.partner_doc_url))].slice(0, 2000);
+    if (!urls.length) return 0;
+    const report = { kind: 'pr', ...(o.report || {}), title: o.report?.title || '', rows: urls.map(url => ({ url })) };
+    await query(
+        `UPDATE marketplace_package_orders SET report = $1, partner_done_at = CASE WHEN $2::boolean THEN NOW() ELSE partner_done_at END,
+                status = CASE WHEN status = 'placed' THEN 'in_progress' ELSE status END, updated_at = NOW()
+         WHERE id = $3 AND status IN ('placed', 'in_progress')`,
+        [JSON.stringify(report), !!markDone, o.id]
+    );
+    return urls.length;
+};
+
+/** @route POST /api/admin|manager/package-orders/:id/import-sheet – read the links from the partner's Google Sheet now */
+const importSheet = async (req, res, next) => {
+    try {
+        await pk.ensureSchema();
+        const o = await getStaffOrder(req.params.id);
+        if (!o) return bad(res, 'Order not found', 404);
+        if (!['placed', 'in_progress'].includes(o.status)) return bad(res, 'This order is already closed');
+        if (!o.partner_sheet_id) return bad(res, `Send it to ${PR_PARTNER.name} first – there is no sheet yet`);
+        if (!prSheets.configured()) return bad(res, 'Google Sheets is not set up');
+        let n;
+        try { n = await importPartnerSheet(o, false); } catch (e) { return bad(res, `Could not read the sheet: ${e.message}`, 502); }
+        if (!n) return bad(res, 'No links in the sheet yet');
+        res.json({ message: `${n} link${n > 1 ? 's' : ''} read from the sheet`, order: staffRow(await getStaffOrder(o.id)) });
+    } catch (error) { next(error); }
+};
+
+// ─── Partner "Done" page (public link in the partner's email) ─────────
+
+const donePage = (res, code, heading, body) => res.status(code).type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(heading)}</title>
+<style>body{margin:0;padding:40px 16px;background:#f4f4f7;font-family:'Segoe UI',Arial,sans-serif;color:#1e293b}
+.c{max-width:560px;margin:auto;background:#fff;border-radius:12px;padding:28px 32px;box-shadow:0 4px 24px rgba(0,0,0,.08)}
+h1{font-size:22px;margin:0 0 12px}p{line-height:1.55}a{color:#2563eb;word-break:break-all}
+button{background:#16a34a;color:#fff;border:0;border-radius:8px;padding:12px 24px;font-size:16px;font-weight:600;cursor:pointer}
+.muted{color:#64748b;font-size:14px}</style></head><body><div class="c"><h1>${esc(heading)}</h1>${body}</div></body></html>`);
+
+const partnerOrder = async (token) => {
+    if (!/^[a-f0-9]{48}$/.test(String(token || ''))) return null;
+    await pk.ensureSchema();
+    return (await query(`SELECT * FROM marketplace_package_orders WHERE partner_token = $1`, [token])).rows[0] || null;
+};
+const sheetLine = (o) => (o.partner_sheet_url ? `<p>Sheet: <a href="${esc(o.partner_sheet_url)}">${esc(o.partner_sheet_url)}</a></p>` : '');
+const closedPage = (res, o) => (o.status === 'cancelled'
+    ? donePage(res, 200, 'Order cancelled', `<p>Order <strong>${esc(o.order_number)}</strong> was cancelled – nothing more to do.</p>`)
+    : donePage(res, 200, 'Already delivered', `<p>Order <strong>${esc(o.order_number)}</strong> is already delivered. Thank you!</p>`));
+
+/** @route GET /api/public/pr-partner/:token – asks to confirm (email scanners open links, so the change needs the button) */
+const partnerDonePage = async (req, res, next) => {
+    try {
+        const o = await partnerOrder(req.params.token);
+        if (!o) return donePage(res, 404, 'Link not valid', '<p>This link is not valid any more. Please use the newest email.</p>');
+        if (!['placed', 'in_progress'].includes(o.status)) return closedPage(res, o);
+        donePage(res, 200, `${o.order_number} – mark as done`, `
+            <p><strong>${esc(o.report?.title || o.order_number)}</strong></p>${sheetLine(o)}
+            <p>Have you added every published link to the sheet?</p>
+            ${o.partner_done_at ? `<p class="muted">You already marked this done on ${new Date(o.partner_done_at).toUTCString()}. Click again if you added more links.</p>` : ''}
+            <form method="post"><button type="submit">✅ Done – links added</button></form>`);
+    } catch (error) { next(error); }
+};
+
+/** @route POST /api/public/pr-partner/:token – reads the sheet, saves the links, marks it ready for review */
+const partnerDoneSubmit = async (req, res, next) => {
+    try {
+        const o = await partnerOrder(req.params.token);
+        if (!o) return donePage(res, 404, 'Link not valid', '<p>This link is not valid any more. Please use the newest email.</p>');
+        if (!['placed', 'in_progress'].includes(o.status)) return closedPage(res, o);
+        if (!o.partner_sheet_id || !prSheets.configured()) return donePage(res, 400, 'No sheet', '<p>This order has no sheet. Please reply to the email instead.</p>');
+        let n;
+        try { n = await importPartnerSheet(o, true); } catch (e) {
+            console.error('PR partner done – sheet read failed:', o.order_number, e.message);
+            return donePage(res, 502, 'Please try again', `<p>We could not read the sheet just now. Please try again in a minute.</p>${sheetLine(o)}<form method="post"><button type="submit">Try again</button></form>`);
+        }
+        if (!n) return donePage(res, 200, 'No links found yet', `<p>We did not find any links in the sheet. Please add every published link in column B (one per row, starting with https://), then click Done again.</p>${sheetLine(o)}<form method="post"><button type="submit">✅ Done – links added</button></form>`);
+        donePage(res, 200, 'Thank you!', `<p>We received <strong>${n}</strong> link${n > 1 ? 's' : ''} for order <strong>${esc(o.order_number)}</strong>. Our team will review and deliver it.</p>${sheetLine(o)}
+            <p class="muted">Added more links later? Open the link in the email again and click Done.</p>`);
     } catch (error) { next(error); }
 };
 
@@ -412,7 +532,7 @@ const updatePackage = async (req, res, next) => {
 };
 
 module.exports = {
-    listPackages, orderPackage, myOrders, myOrder, listOrders, updateOrder, cancelOrder, sendToPartner, allPackages, updatePackage,
+    listPackages, orderPackage, myOrders, myOrder, listOrders, updateOrder, cancelOrder, sendToPartner, importSheet, partnerDonePage, partnerDoneSubmit, allPackages, updatePackage,
     // used by the cart + checkout (marketplaceController)
     readPackageInput, createPackageOrder, announcePackageOrders, cartPackages, clientRow, MAX_QTY, PR_COLUMNS, PR_WRITING_FEE, prSqlValue
 };
