@@ -20,6 +20,7 @@ const esc = (s = '') => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').r
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 const STATUSES = ['placed', 'in_progress', 'delivered', 'cancelled'];
 const MAX_QTY = 100; // PBN is priced per link – quantity = number of links
+const MIN_PER_LINK_QTY = 5; // PBN: at least 5 links per order
 
 const notify = (userId, type, data) => query(
     `INSERT INTO notifications (id, type, notifiable_type, notifiable_id, data, created_at, updated_at)
@@ -57,11 +58,12 @@ const readPackageInput = async (body) => {
     const p = await pk.get(String(body.code || body.package_code || ''));
     if (!p || !p.active) return { error: 'This package is not available' };
     const quantity = Math.min(MAX_QTY, Math.max(1, parseInt(body.quantity) || 1));
+    if (p.per_link && quantity < MIN_PER_LINK_QTY) return { error: `${p.name}: the minimum is ${MIN_PER_LINK_QTY} links` };
     const target = text(body.target_url, 1000);
     if (!/^https?:\/\/[^\s/]+\.[^\s]+/i.test(target)) return { error: 'Enter the full page URL the links should point to (https://…)' };
     const keywords = text(body.keywords, 2000);
     const anchors = text(body.anchors, 2000);
-    if (!keywords && !anchors) return { error: 'Enter your keywords or anchor texts' };
+    // Keywords are no longer asked on LinkBrain; anchors are optional (our team picks them if blank)
     return { p, quantity, target, keywords, anchors, notes: text(body.notes, 3000), total: Math.round(p.price * quantity * 100) / 100 };
 };
 
