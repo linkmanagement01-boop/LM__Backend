@@ -61,7 +61,7 @@ const readPackageInput = async (body) => {
     if (!/^https?:\/\/[^\s/]+\.[^\s]+/i.test(target)) return { error: 'Enter the full page URL the links should point to (https://…)' };
     const keywords = text(body.keywords, 2000);
     const anchors = text(body.anchors, 2000);
-    if (!keywords && !anchors) return { error: 'Enter your keywords or anchor texts' };
+    // Keywords are no longer asked on LinkBrain; anchors are optional (our team picks them if blank)
     return { p, quantity, target, keywords, anchors, notes: text(body.notes, 3000), total: Math.round(p.price * quantity * 100) / 100 };
 };
 
