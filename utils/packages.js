@@ -97,6 +97,19 @@ const ensureSchema = () => (ready = ready || (async () => {
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )`);
     await query(`CREATE INDEX IF NOT EXISTS mp_cart_packages_client_idx ON marketplace_cart_packages (client_user_id, created_at)`);
+    // Press Release: who writes it (client doc / we write it) + media links
+    for (const t of ['marketplace_cart_packages', 'marketplace_package_orders']) {
+        await query(`
+            ALTER TABLE ${t}
+                ADD COLUMN IF NOT EXISTS content_by VARCHAR(10),
+                ADD COLUMN IF NOT EXISTS doc_url TEXT,
+                ADD COLUMN IF NOT EXISTS doc_name TEXT,
+                ADD COLUMN IF NOT EXISTS brief JSONB,
+                ADD COLUMN IF NOT EXISTS image_url TEXT,
+                ADD COLUMN IF NOT EXISTS video_url TEXT,
+                ADD COLUMN IF NOT EXISTS map_url TEXT`);
+    }
+    await query(`ALTER TABLE marketplace_package_orders ADD COLUMN IF NOT EXISTS writing_fee NUMERIC(10,2) NOT NULL DEFAULT 0`);
 })().catch(err => { ready = null; throw err; }));
 
 const rowOut = (p) => ({

@@ -21,6 +21,16 @@ const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 const STATUSES = ['placed', 'in_progress', 'delivered', 'cancelled'];
 const MAX_QTY = 100; // PBN is priced per link – quantity = number of links
 const MIN_PER_LINK_QTY = 5; // PBN: at least 5 links per order
+const PR_WRITING_FEE = 5; // Press Release "Write the content for me" – per release
+const isUrl = (v) => /^https?:\/\/[^\s/]+\.[^\s]+/i.test(String(v ?? '').trim());
+/** Press Release extras as stored (cart + order rows) */
+const PR_COLUMNS = ['content_by', 'doc_url', 'doc_name', 'brief', 'image_url', 'video_url', 'map_url'];
+const prFields = (r) => ({
+    content_by: r.content_by || null, doc_url: r.doc_url || '', doc_name: r.doc_name || '',
+    content_category: r.brief?.category || '', target_country: r.brief?.target_country || '', title_suggestion: r.brief?.title_suggestion || '',
+    reference_url: r.brief?.reference_url || '', image_url: r.image_url || '', video_url: r.video_url || '', map_url: r.map_url || ''
+});
+const prWritingFee = (contentBy, quantity) => (contentBy === 'us' ? PR_WRITING_FEE * quantity : 0);
 
 const notify = (userId, type, data) => query(
     `INSERT INTO notifications (id, type, notifiable_type, notifiable_id, data, created_at, updated_at)
@@ -33,6 +43,7 @@ const clientRow = (o) => ({
     id: o.id, order_number: o.order_number, package_code: o.package_code, package_name: o.package_name, category: o.category,
     category_name: pk.CATEGORIES[o.category]?.name || o.category, quantity: o.quantity, unit_price: Number(o.unit_price), total_price: Number(o.total_price),
     target_url: o.target_url, keywords: o.keywords || '', anchors: o.anchors || '', notes: o.notes || '', status: o.status,
+    ...prFields(o), writing_fee: Number(o.writing_fee || 0),
     report: o.status === 'delivered' ? (o.report || null) : null, report_note: o.status === 'delivered' ? (o.report_note || '') : '',
     delivered_at: o.delivered_at, cancelled_reason: o.status === 'cancelled' ? (o.cancelled_reason || '') : '', created_at: o.created_at
 });
@@ -64,24 +75,54 @@ const readPackageInput = async (body) => {
     const keywords = text(body.keywords, 2000);
     const anchors = text(body.anchors, 2000);
     // Keywords are no longer asked on LinkBrain; anchors are optional (our team picks them if blank)
-    return { p, quantity, target, keywords, anchors, notes: text(body.notes, 3000), total: Math.round(p.price * quantity * 100) / 100 };
+    const pr = Object.fromEntries(PR_COLUMNS.map(k => [k, null]));
+    if (p.category === 'press_release') {
+        const ref = text(body.reference_url, 1000);
+        if (ref && !isUrl(ref)) return { error: 'Reference link must start with http:// or https://' };
+        if (body.content_by === 'client') {
+            const doc = text(body.doc_url, 1000);
+            if (!isUrl(doc)) return { error: 'Please upload your press release or paste a Google Doc link' };
+            pr.doc_url = doc;
+            pr.doc_name = text(body.doc_name, 200) || null;
+            pr.brief = ref ? { reference_url: ref } : null;
+        } else if (body.content_by === 'us') {
+            const category = text(body.content_category, 100);
+            if (!category) return { error: 'Please choose a category' };
+            const country = text(body.target_country, 60);
+            if (!country) return { error: 'Please choose the target audience country' };
+            pr.brief = { category, target_country: country, title_suggestion: text(body.title_suggestion, 200), reference_url: ref };
+        } else {
+            return { error: 'Please choose who provides the content' };
+        }
+        pr.content_by = body.content_by;
+        pr.image_url = text(body.image_url, 1000);
+        if (!isUrl(pr.image_url)) return { error: 'Please add a public image link (https://…)' };
+        pr.video_url = text(body.video_url, 1000) || null;
+        if (pr.video_url && !isUrl(pr.video_url)) return { error: 'Video link must start with http:// or https://' };
+        pr.map_url = text(body.map_url, 1000) || null;
+        if (pr.map_url && !isUrl(pr.map_url)) return { error: 'Map link must start with http:// or https://' };
+    }
+    const writingFee = prWritingFee(pr.content_by, quantity);
+    return { p, quantity, target, keywords, anchors, notes: text(body.notes, 3000), pr, writingFee,
+        total: Math.round((p.price * quantity + writingFee) * 100) / 100 };
 };
 
 /** Inside the checkout transaction (wallet already locked + charged by the caller): the order row + its wallet line */
 const createPackageOrder = async (client, { marketplace, clientId, walletId, input }) => {
-    const { p, quantity, target, keywords, anchors, notes, total } = input;
+    const { p, quantity, target, keywords, anchors, notes, total, pr, writingFee } = input;
     const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const number = `PK-${day}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const o = (await client.query(
         `INSERT INTO marketplace_package_orders (marketplace, client_user_id, order_number, package_code, package_name, category, quantity, unit_price, total_price,
-                                                 target_url, keywords, anchors, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-        [marketplace, clientId, number, p.code, p.name, p.category, quantity, p.price, total, target, keywords || null, anchors || null, notes || null]
+                                                 target_url, keywords, anchors, notes, writing_fee, ${PR_COLUMNS.join(', ')})
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+        [marketplace, clientId, number, p.code, p.name, p.category, quantity, p.price, total, target, keywords || null, anchors || null, notes || null,
+            writingFee, ...PR_COLUMNS.map(k => (k === 'brief' && pr[k] ? JSON.stringify(pr[k]) : pr[k]))]
     )).rows[0];
     await client.query(
         `INSERT INTO wallet_histories (wallet_id, type, price, remarks, status, created_at, updated_at, approved_date)
          VALUES ($1,'Debit',$2,$3,1,NOW(),NOW(),NOW())`,
-        [walletId, total, `Package order ${number} (${quantity} × ${p.name})`]
+        [walletId, total, `Package order ${number} (${quantity} × ${p.name}${writingFee ? ', content writing' : ''})`]
     );
     return { ...o, delivery_days: p.delivery_days };
 };
@@ -111,8 +152,9 @@ const cartPackages = async (clientId) => {
         out.push({
             id: r.id, code: r.package_code, name: p?.name || r.package_code, category: p?.category || null,
             category_name: pk.CATEGORIES[p?.category]?.name || '', per_link: !!p?.per_link, delivery_days: p?.delivery_days || null,
-            quantity: r.quantity, unit_price: available ? p.price : null, price: available ? Math.round(p.price * r.quantity * 100) / 100 : null,
-            target_url: r.target_url, keywords: r.keywords || '', anchors: r.anchors || '', notes: r.notes || '', available
+            quantity: r.quantity, unit_price: available ? p.price : null, writing_fee: prWritingFee(r.content_by, r.quantity),
+            price: available ? Math.round((p.price * r.quantity + prWritingFee(r.content_by, r.quantity)) * 100) / 100 : null,
+            target_url: r.target_url, keywords: r.keywords || '', anchors: r.anchors || '', notes: r.notes || '', ...prFields(r), available
         });
     }
     return out;
@@ -297,5 +339,5 @@ const updatePackage = async (req, res, next) => {
 module.exports = {
     listPackages, orderPackage, myOrders, myOrder, listOrders, updateOrder, cancelOrder, allPackages, updatePackage,
     // used by the cart + checkout (marketplaceController)
-    readPackageInput, createPackageOrder, announcePackageOrders, cartPackages, clientRow, MAX_QTY
+    readPackageInput, createPackageOrder, announcePackageOrders, cartPackages, clientRow, MAX_QTY, PR_COLUMNS, PR_WRITING_FEE
 };
