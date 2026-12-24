@@ -19,6 +19,7 @@ const { sendEmail } = require('../utils/emailService');
 const { activeSiteSql, findInactiveBloggerSites } = require('../utils/bloggerStatus');
 const paypal = require('../utils/paypal');
 const razorpay = require('../utils/razorpay');
+const inrRate = require('../utils/inrRate');
 const { COUNTRIES, cleanCountry, countryName } = require('../utils/countries');
 const mp = require('../utils/marketplace');
 const domainMetrics = require('../utils/domainMetrics');
@@ -1054,10 +1055,8 @@ const getOrder = async (req, res, next) => {
 
 // ₹ per $1 for Razorpay top-ups in India – set by admin (Marketplace Pricing), so prices don't move on their own
 const INR_RATE_KEY = 'inr_per_usd';
-const getInrRate = async () => {
-    const v = Number((await query(`SELECT value FROM marketplace_plan_settings WHERE key = $1`, [INR_RATE_KEY])).rows[0]?.value);
-    return v > 0 ? v : null;
-};
+// ₹ per $1 – today's market rate (+ admin buffer) or the admin's fixed rate (utils/inrRate.js)
+const getInrRate = async () => (await inrRate.current()).rate;
 
 // Fees added on top of a top-up – the wallet always gets the amount the client chose. Admin can change them.
 const FEE_DEFAULTS = { razorpay_gst_pct: 18, razorpay_fee_pct: 2, paypal_fee_pct: 6.5 };

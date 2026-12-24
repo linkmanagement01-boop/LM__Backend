@@ -5,6 +5,7 @@
 const { query, transaction } = require('../config/database');
 const { MARKETPLACES, DEFAULT_MARKETPLACE, RULE_KINDS, ensureSchema, getRules, applyRules, validateRules } = require('../utils/marketplace');
 const razorpay = require('../utils/razorpay');
+const inrRate = require('../utils/inrRate');
 const paypal = require('../utils/paypal');
 const { countryName } = require('../utils/countries');
 
@@ -273,15 +274,18 @@ const updateFreeSites = async (req, res, next) => {
 const INR_RATE_KEY = 'inr_per_usd';
 const FEE_DEFAULTS = { razorpay_gst_pct: 18, razorpay_fee_pct: 2, paypal_fee_pct: 6.5 }; // same as the storefront's defaults
 
-/** @route GET /api/admin/marketplace/payment-settings – ₹ rate + which gateways are set up */
+/** @route GET /api/admin/marketplace/payment-settings[?refresh=1] – ₹ rate (auto/fixed) + fees + which gateways are set up */
 const getPaymentSettings = async (req, res, next) => {
     try {
         await plans.ensureSchema();
         const rows = (await query(`SELECT key, value FROM marketplace_plan_settings WHERE key = ANY($1)`, [[INR_RATE_KEY, ...Object.keys(FEE_DEFAULTS)]])).rows;
         const val = (k) => rows.find(r => r.key === k)?.value;
         const fees = Object.fromEntries(Object.entries(FEE_DEFAULTS).map(([k, d]) => [k, val(k) !== undefined ? Number(val(k)) : d]));
+        if (req.query.refresh) await inrRate.refreshMarketRate(true).catch(() => {});
+        const r = await inrRate.current();
         res.json({
             inr_per_usd: Number(val(INR_RATE_KEY)) || null,
+            inr_rate: { mode: r.mode, rate: r.rate, source: r.source, market_rate: r.market_rate, market_at: r.market_at, markup_pct: r.markup_pct },
             fees,
             razorpay: { configured: razorpay.isConfigured(), mode: razorpay.mode(), international: razorpay.internationalEnabled(), webhook: !!(process.env.RAZORPAY_WEBHOOK_SECRET || '').trim() },
             paypal: { configured: paypal.isConfigured(), mode: paypal.mode() }
@@ -292,7 +296,7 @@ const getPaymentSettings = async (req, res, next) => {
 };
 
 /**
- * @route PUT /api/admin/marketplace/payment-settings  { inr_per_usd?, fees?: { razorpay_gst_pct, razorpay_fee_pct, paypal_fee_pct } }
+ * @route PUT /api/admin/marketplace/payment-settings  { inr_rate_mode?: 'auto'|'manual', inr_rate_markup_pct?, inr_per_usd?, fees?: { razorpay_gst_pct, razorpay_fee_pct, paypal_fee_pct } }
  * Used for new top-ups from now on.
  */
 const updatePaymentSettings = async (req, res, next) => {
@@ -307,6 +311,18 @@ const updatePaymentSettings = async (req, res, next) => {
             if (!(rate >= 1 && rate <= 1000)) return bad('Please enter a rate between ₹1 and ₹1000 per $1');
             out.inr_per_usd = rate;
         }
+        if (req.body.inr_rate_mode !== undefined) {
+            if (!['auto', 'manual'].includes(req.body.inr_rate_mode)) return bad('Rate mode must be automatic or fixed');
+            out[inrRate.KEYS.mode] = req.body.inr_rate_mode;
+        }
+        if (req.body.inr_rate_markup_pct !== undefined) {
+            const m = Math.round(Number(req.body.inr_rate_markup_pct) * 100) / 100;
+            if (!(m >= 0 && m <= 20) || req.body.inr_rate_markup_pct === '' || req.body.inr_rate_markup_pct === null) return bad('The buffer must be between 0% and 20%');
+            out[inrRate.KEYS.markup] = m;
+        }
+        if (out[inrRate.KEYS.mode] === 'manual' && !(out.inr_per_usd || Number((await query(`SELECT value FROM marketplace_plan_settings WHERE key = $1`, [INR_RATE_KEY])).rows[0]?.value) > 0)) {
+            return bad('Enter the fixed ₹ rate for $1');
+        }
         const fees = req.body.fees || {};
         for (const k of Object.keys(FEE_DEFAULTS)) {
             if (fees[k] === undefined) continue;
@@ -316,6 +332,7 @@ const updatePaymentSettings = async (req, res, next) => {
         }
         if (!Object.keys(out).length) return bad('Nothing to save');
         for (const [k, v] of Object.entries(out)) await save(k === 'inr_per_usd' ? INR_RATE_KEY : k, v);
+        if (out[inrRate.KEYS.mode] === 'auto') await inrRate.refreshMarketRate().catch(() => {});
         res.json({ message: 'Payment settings saved – used for new top-ups from now on', ...out });
     } catch (error) {
         next(error);
