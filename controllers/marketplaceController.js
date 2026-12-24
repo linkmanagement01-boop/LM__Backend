@@ -1161,9 +1161,21 @@ const topupResult = async (clientId, amount, credited) => {
 
 const topupAmount = (raw) => Math.round(Number(raw) * 100) / 100;
 /** Before Pro the first top-up must be $499+ (it unlocks Pro); after that any amount from $10 */
+/**
+ * TEMPORARY test switch: Railway env TOPUP_TEST_EMAILS="a@x.com,b@y.com" lets just those accounts top up from $1
+ * (to test the live gateway with a small real payment). Remove the env variable when testing is done.
+ * A $1 top-up never unlocks Pro – that still needs $499 in one top-up.
+ */
+const isTopupTestAccount = async (clientId) => {
+    const list = String(process.env.TOPUP_TEST_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+    if (!list.length) return false;
+    const r = await query('SELECT LOWER(email) AS email FROM users WHERE id = $1', [clientId]);
+    return !!r.rows[0] && list.includes(r.rows[0].email);
+};
 const topupLimits = async (clientId) => {
     // Partner marketplaces (AgencyOS) pay exactly what the cart is short of at checkout – from $1
     if (await partner.isPartnerClient(clientId)) return { min: 1, max: TOPUP_MAX, first_topup: false };
+    if (await isTopupTestAccount(clientId)) return { min: 1, max: TOPUP_MAX, first_topup: false, test_account: true };
     const pro = await plans.isPro(clientId);
     return { min: pro ? TOPUP_MIN : plans.PRO_PRICE, max: TOPUP_MAX, first_topup: !pro };
 };
