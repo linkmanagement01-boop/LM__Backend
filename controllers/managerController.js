@@ -698,6 +698,80 @@ const getRejectedOrders = async (req, res, next) => {
 };
 
 /**
+ * "New" rejected orders for the sidebar number: rejections that came in after this manager last opened the page.
+ *  bloggers = orders a blogger rejected (status 12, with their reason)
+ *  writers  = orders a writer rejected
+ * The first time a manager is seen, the mark starts at "now" (so old rejections don't show as new).
+ */
+let seenTableReady = null;
+const ensureSeenTable = () => (seenTableReady = seenTableReady || query(
+    `CREATE TABLE IF NOT EXISTS manager_seen_marks (
+        user_id INTEGER NOT NULL,
+        kind VARCHAR(40) NOT NULL,
+        seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, kind)
+    )`
+).catch((e) => { seenTableReady = null; throw e; }));
+const REJECTED_KINDS = ['rejected_bloggers', 'rejected_writers'];
+const seenMarks = async (userId) => {
+    await ensureSeenTable();
+    for (const kind of REJECTED_KINDS) {
+        await query(
+            `INSERT INTO manager_seen_marks (user_id, kind, seen_at) VALUES ($1, $2, CURRENT_TIMESTAMP) ON CONFLICT (user_id, kind) DO NOTHING`,
+            [userId, kind]
+        );
+    }
+    const r = await query(`SELECT kind, seen_at FROM manager_seen_marks WHERE user_id = $1`, [userId]);
+    return Object.fromEntries(r.rows.map((x) => [x.kind, x.seen_at]));
+};
+
+/**
+ * @route   GET /api/manager/rejected-orders/new-counts  → { bloggers, writers, total }
+ */
+const getRejectedNewCounts = async (req, res, next) => {
+    try {
+        const marks = await seenMarks(req.user.id);
+        const [b, w] = await Promise.all([
+            query(
+                `SELECT COUNT(*)::int AS n FROM new_order_process_details nopd
+                 JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id
+                 JOIN new_orders o ON nop.new_order_id = o.id
+                 WHERE nopd.status = 12 AND ${activeBloggerSql('nopd.vendor_id')}
+                   AND o.order_id NOT LIKE 'CLT-%' AND nopd.updated_at > $1`,
+                [marks.rejected_bloggers]
+            ),
+            query(
+                `SELECT COUNT(*)::int AS n FROM new_order_processes nop
+                 JOIN new_orders o ON nop.new_order_id = o.id
+                 WHERE nop.status = 11 AND nop.writer_id IS NOT NULL
+                   AND o.order_id NOT LIKE 'CLT-%' AND nop.updated_at > $1`,
+                [marks.rejected_writers]
+            )
+        ]);
+        const bloggers = b.rows[0].n, writers = w.rows[0].n;
+        res.json({ bloggers, writers, total: bloggers + writers });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @route   POST /api/manager/rejected-orders/seen  { kind: 'bloggers' | 'writers' }
+ * The manager opened that list: clear its number. Returns the previous mark so the page can tag the new rows.
+ */
+const markRejectedSeen = async (req, res, next) => {
+    try {
+        const kind = req.body?.kind === 'writers' ? 'rejected_writers' : req.body?.kind === 'bloggers' ? 'rejected_bloggers' : null;
+        if (!kind) return res.status(400).json({ error: 'Validation Error', message: "kind must be 'bloggers' or 'writers'" });
+        const marks = await seenMarks(req.user.id);
+        await query(`UPDATE manager_seen_marks SET seen_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND kind = $2`, [req.user.id, kind]);
+        res.json({ ok: true, previous_seen_at: marks[kind] });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
  * @route   GET /api/manager/rejected-orders/writers
  * @desc    Get orders rejected by writers (with reasons)
  * @access  Manager only
@@ -3763,6 +3837,8 @@ const sendClientOrderToWriter = async (req, res, next) => {
 };
 
 module.exports = {
+    getRejectedNewCounts,
+    markRejectedSeen,
     getDashboardStats,
     getTasks,
     getTaskById,

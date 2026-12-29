@@ -55,6 +55,9 @@ router.get('/pending-from-writers', managerController.getPendingFromWriters);
 router.get('/rejected-orders', managerController.getRejectedOrders);
 // Get orders rejected by writers
 router.get('/rejected-orders/writers', managerController.getRejectedWriterOrders);
+// Sidebar number: rejections since this manager last opened the list; opening the list clears it
+router.get('/rejected-orders/new-counts', managerController.getRejectedNewCounts);
+router.post('/rejected-orders/seen', managerController.markRejectedSeen);
 
 // WORKFLOW STEP 1: Create Order and push to Team
 router.post('/orders', managerController.createOrder);
