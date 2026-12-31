@@ -83,6 +83,7 @@ router.get('/websites', adminController.getAllWebsites);
 router.post('/websites', adminController.createWebsite);
 router.post('/websites/upload', adminController.upload.single('file'), adminController.uploadWebsitesCSV);
 router.get('/websites/:id', adminController.getWebsiteById);
+router.get('/websites/:id/price-history', adminController.getWebsitePriceHistory); // site price change log
 router.put('/websites/:id', adminController.updateWebsite);
 router.delete('/websites/:id', adminController.deleteWebsite);
 

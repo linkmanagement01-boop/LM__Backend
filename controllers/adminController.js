@@ -427,10 +427,20 @@ const getWebsiteById = async (req, res, next) => {
  * @desc    Update website
  * @access  Admin only
  */
+const getWebsitePriceHistory = async (req, res, next) => {
+    try {
+        const history = await require('../utils/sitePriceLog').historyFor(parseInt(req.params.id, 10));
+        res.json({ history });
+    } catch (error) {
+        next(error);
+    }
+};
+
 const updateWebsite = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const updates = req.body;
+        // price changes are logged with who made them (never taken from the request body)
+        const updates = { ...req.body, price_changed_by: req.user.id, price_change_source: 'admin' };
 
         const website = await Website.update(id, updates);
 
@@ -1793,6 +1803,7 @@ const confirmSitesExcel = async (req, res, next) => {
                             traffic = COALESCE($6, traffic),
                             traffic_source = COALESCE($7, traffic_source),
                             rd = COALESCE($8, rd),
+                            price_changed_by = ${Number(req.user.id) || 'NULL'}, price_change_source = 'excel import',
                             gp_price = COALESCE(NULLIF($9, ''), gp_price),
                             niche_edit_price = COALESCE(NULLIF($10, ''), niche_edit_price),
                             fc_gp = COALESCE($11, fc_gp),
@@ -4350,6 +4361,7 @@ const withdrawManualWalletBalance = async (req, res, next) => {
 };
 
 module.exports = {
+    getWebsitePriceHistory,
     getAllUsers,
     createUser,
     updateUser,

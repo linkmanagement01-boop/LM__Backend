@@ -394,6 +394,7 @@ const approveRequest = async (req, res, next) => {
                 await client.query(
                     `UPDATE new_sites SET email = $1, uploaded_user_id = $2, niche = $3, category = $4, website_niche = $5,
                             gp_price = $6, niche_edit_price = $7, fc_gp = $8, fc_ne = $9,
+                            price_changed_by = ${Number(req.user.id) || 'NULL'}, price_change_source = 'outreach',
                             da = COALESCE($10, da), dr = COALESCE($11, dr), traffic = COALESCE($12, traffic),
                             traffic_source = COALESCE(NULLIF($13, ''), traffic_source), country_source = COALESCE(NULLIF($14, ''), country_source),
                             sample_url = COALESCE(NULLIF($15, ''), sample_url), site_status = '1', updated_at = NOW()

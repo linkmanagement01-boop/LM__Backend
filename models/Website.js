@@ -177,6 +177,8 @@ class Website {
             'niche_price': 'niche_edit_price',
             'niche_edit_price': 'niche_edit_price',
             'gp_price': 'gp_price',
+            'price_changed_by': 'price_changed_by',       // site price log: who / from where (set by the server)
+            'price_change_source': 'price_change_source',
             'deal_cbd_casino': 'deal_cbd_casino',
             'fc_gp': 'fc_gp',
             'fc_ne': 'fc_ne',
