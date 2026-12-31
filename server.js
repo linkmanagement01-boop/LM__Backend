@@ -300,6 +300,7 @@ server.listen(PORT, '0.0.0.0', () => {
 
   // Ahrefs traffic checks (View All Sites → Check traffic)
   require('./utils/bloggerPrice').ensureSchema().catch(err => console.error('Blogger price lock setup failed:', err.message));
+  require('./utils/sitePriceLog').ensureSchema().catch(err => console.error('Site price log setup failed:', err.message));
   require('./utils/siteTraffic').ensureSchema().catch(err => console.error('Site traffic schema setup failed:', err.message));
 
   // Daily job: save each active site's blog posts (from its sitemap) for the team's keyword search

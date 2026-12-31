@@ -875,10 +875,11 @@ const updateSite = async (req, res, next) => {
                 site_status = COALESCE($8, site_status),
                 sample_url = COALESCE($9, sample_url),
                 email = COALESCE($10, email),
+                price_changed_by = $12, price_change_source = 'blogger',
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = $11 
             RETURNING *`,
-            [niche || category, da, dr, traffic, rd, cleanSitePrice(niche_price), cleanSitePrice(gp_price), status, sample_url, email, id]
+            [niche || category, da, dr, traffic, rd, cleanSitePrice(niche_price), cleanSitePrice(gp_price), status, sample_url, email, id, req.user.id]
         );
 
         const updatedSite = result.rows[0];
