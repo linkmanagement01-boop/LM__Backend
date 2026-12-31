@@ -56,6 +56,7 @@ const getMyTasks = async (req, res, next) => {
                 ns.root_domain,
                 ns.da,
                 ns.dr,
+                nopd.blogger_price,
                 ns.gp_price,
                 ns.niche_edit_price as niche_price,
                 ns.fc_gp,
@@ -100,6 +101,7 @@ const getMyTasks = async (req, res, next) => {
             da: row.da,
             dr: row.dr,
             price: (() => {
+                if (row.blogger_price != null && parseFloat(row.blogger_price) > 0) return parseFloat(row.blogger_price); // locked when the order was placed
                 const type = (row.order_type || '').toLowerCase();
                 const isFC = Number(row.fc) === 1;
                 if (type.includes('niche') || type.includes('edit') || type.includes('insertion')) {
@@ -531,7 +533,7 @@ const getInvoices = async (req, res, next) => {
                 wr.created_at,
                 wr.updated_at,
                 COALESCE(SUM(
-                    CASE 
+                    COALESCE(nopd.blogger_price::DOUBLE PRECISION, CASE 
                         WHEN LOWER(no.order_type) LIKE '%niche%' OR LOWER(no.order_type) LIKE '%edit%' OR LOWER(no.order_type) LIKE '%insertion%'
                             THEN CASE 
                                 WHEN no.fc = 1 AND ns.fc_ne IS NOT NULL AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$' AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION > 0
@@ -545,7 +547,7 @@ const getInvoices = async (req, res, next) => {
                                 WHEN REGEXP_REPLACE(COALESCE(ns.gp_price::text,'0'), '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$'
                                     THEN REGEXP_REPLACE(ns.gp_price::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION
                                 ELSE 0 END
-                    END
+                    END)
                 ), 0) as amount,
                 MAX(wh.payment_method) as payment_method,
                 MAX(wh.paypal_email) as paypal_email,
@@ -1187,7 +1189,7 @@ const getWithdrawableOrders = async (req, res, next) => {
         const result = await query(
             `SELECT 
                 nopd.id as detail_id,
-                CASE
+                COALESCE(nopd.blogger_price::DOUBLE PRECISION, CASE
                     WHEN LOWER(no.order_type) LIKE '%niche%' OR LOWER(no.order_type) LIKE '%edit%' OR LOWER(no.order_type) LIKE '%insertion%'
                         THEN CASE 
                             WHEN no.fc = 1 AND ns.fc_ne IS NOT NULL AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$' AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION > 0
@@ -1201,7 +1203,7 @@ const getWithdrawableOrders = async (req, res, next) => {
                             WHEN REGEXP_REPLACE(COALESCE(ns.gp_price::text,'0'), '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$'
                                 THEN REGEXP_REPLACE(ns.gp_price::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION
                             ELSE 0 END
-                END as price,
+                END) as price,
                 nopd.submit_url,
                 nopd.updated_at as date,
                 ns.root_domain,
@@ -1311,7 +1313,7 @@ const submitWithdrawalRequest = async (req, res, next) => {
 
         // Get the orders and calculate total amount
         const ordersResult = await query(
-            `SELECT nopd.id, nopd.price 
+            `SELECT nopd.id, COALESCE(nopd.blogger_price, NULLIF(nopd.price, 0)) AS price
              FROM new_order_process_details nopd
              WHERE nopd.id = ANY($1::int[]) AND nopd.vendor_id = $2 AND nopd.status = 8`,
             [validOrderIds, bloggerId]
@@ -2105,7 +2107,7 @@ const getInvoiceDetail = async (req, res, next) => {
                 wh.id,
                 wh.order_detail_id,
                 wh.remarks,
-                CASE 
+                COALESCE(nopd.blogger_price::DOUBLE PRECISION, CASE 
                     WHEN LOWER(no.order_type) LIKE '%niche%' OR LOWER(no.order_type) LIKE '%edit%' OR LOWER(no.order_type) LIKE '%insertion%'
                         THEN CASE 
                             WHEN no.fc = 1 AND ns.fc_ne IS NOT NULL AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$' AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION > 0
@@ -2119,7 +2121,7 @@ const getInvoiceDetail = async (req, res, next) => {
                             WHEN REGEXP_REPLACE(COALESCE(ns.gp_price::text,'0'), '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$'
                                 THEN REGEXP_REPLACE(ns.gp_price::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION
                             ELSE 0 END
-                END as price,
+                END) as price,
                 nopd.submit_url,
                 ns.root_domain,
                 no.order_id as manual_order_id
@@ -2210,7 +2212,7 @@ const downloadInvoicePdf = async (req, res, next) => {
 
         const itemsResult = await query(
             `SELECT 
-                CASE 
+                COALESCE(nopd.blogger_price::DOUBLE PRECISION, CASE 
                     WHEN LOWER(no.order_type) LIKE '%niche%' OR LOWER(no.order_type) LIKE '%edit%' OR LOWER(no.order_type) LIKE '%insertion%'
                         THEN CASE 
                             WHEN no.fc = 1 AND ns.fc_ne IS NOT NULL AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$' AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION > 0
@@ -2224,7 +2226,7 @@ const downloadInvoicePdf = async (req, res, next) => {
                             WHEN REGEXP_REPLACE(COALESCE(ns.gp_price::text,'0'), '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$'
                                 THEN REGEXP_REPLACE(ns.gp_price::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION
                             ELSE 0 END
-                END as price,
+                END) as price,
                 nopd.submit_url, 
                 ns.root_domain, 
                 no.order_id as manual_order_id
