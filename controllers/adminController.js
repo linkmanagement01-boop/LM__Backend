@@ -1264,7 +1264,9 @@ const getWithdrawalRequestDetail = async (req, res, next) => {
                 ns.niche_edit_price,
                 ns.gp_price,
                 no.order_id,
-                no.client_name
+                no.client_name,
+                no.order_type,
+                no.fc
              FROM wallet_histories wh
              LEFT JOIN new_order_process_details nopd ON wh.order_detail_id = nopd.id
              LEFT JOIN new_sites ns ON nopd.new_site_id = ns.id
@@ -1293,6 +1295,8 @@ const getWithdrawalRequestDetail = async (req, res, next) => {
                 submit_url: o.submit_url || '',
                 root_domain: o.root_domain || '',
                 price: parseFloat(o.price) || 0,
+                order_type: o.order_type || '',
+                fc: Number(o.fc) === 1,
                 created_at: o.created_at || o.request_date
             })),
             total_amount: totalAmount
