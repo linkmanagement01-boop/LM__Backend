@@ -238,7 +238,7 @@ class Transaction {
             `SELECT 
                 wh.id,
                 wh.order_detail_id,
-                CASE 
+                COALESCE(nopd.blogger_price::DOUBLE PRECISION, CASE 
                     WHEN LOWER(no.order_type) LIKE '%niche%' OR LOWER(no.order_type) LIKE '%edit%' OR LOWER(no.order_type) LIKE '%insertion%'
                         THEN CASE 
                             WHEN no.fc = 1 AND ns.fc_ne IS NOT NULL AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$' AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION > 0
@@ -252,7 +252,7 @@ class Transaction {
                             WHEN REGEXP_REPLACE(COALESCE(ns.gp_price::text,'0'), '[^0-9.]', '', 'g') ~ '^[0-9]+(\.[0-9]+)?$'
                                 THEN REGEXP_REPLACE(ns.gp_price::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION
                             ELSE 0 END
-                END as credit,
+                END) as credit,
                 wh.type,
                 COALESCE(wh_debit.status, wh.status) as status,
                 wh.created_at as date,

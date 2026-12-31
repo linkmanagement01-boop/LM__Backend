@@ -538,6 +538,7 @@ const getPendingFromBloggers = async (req, res, next) => {
                 ns.root_domain,
                 ns.da,
                 ns.dr,
+                nopd.blogger_price,
                 ns.gp_price,
                 ns.niche_edit_price as niche_price,
                 ns.fc_gp,
@@ -1039,6 +1040,7 @@ const getOrderDetails = async (req, res, next) => {
                     ns.root_domain as website,
                     ns.da,
                     ns.dr,
+                    nopd.blogger_price,
                     ns.niche_edit_price,
                     ns.gp_price,
                     ns.fc_gp,
@@ -1063,6 +1065,7 @@ const getOrderDetails = async (req, res, next) => {
             dr: d.dr,
             price: (() => {
                 const isFC = Number(order.fc) === 1;
+                if (d.blogger_price != null && parseFloat(d.blogger_price) > 0) return parseFloat(d.blogger_price); // locked when the order was placed
                 // If price is stored on the detail row, use it
                 if (d.price && !isNaN(parseFloat(d.price)) && parseFloat(d.price) > 0) return parseFloat(d.price);
                 const type = (order.order_type || '').toLowerCase();
@@ -1565,7 +1568,7 @@ const finalizeTask = async (req, res, next) => {
         // Get order detail ID and payment amount from new_order_process_details
         // This links the wallet_history entry to the site for root_domain display
         const orderDetailResult = await query(
-            `SELECT nopd.id as order_detail_id, nopd.price, nopd.vendor_id
+            `SELECT nopd.id as order_detail_id, COALESCE(nopd.blogger_price, NULLIF(nopd.price, 0)) AS price, nopd.vendor_id
              FROM new_order_process_details nopd
              JOIN new_order_processes nop ON nopd.new_order_process_id = nop.id
              WHERE nop.new_order_id = $1 AND nopd.vendor_id = $2
@@ -2346,6 +2349,7 @@ const getBloggerSubmissionDetail = async (req, res, next) => {
         ns.root_domain,
         ns.da,
         ns.dr,
+        nopd.blogger_price,
         ns.gp_price,
         ns.niche_edit_price as niche_price,
         ns.fc_gp,
@@ -2390,6 +2394,7 @@ const getBloggerSubmissionDetail = async (req, res, next) => {
             da: row.da,
             dr: row.dr,
             price: (() => {
+                if (row.blogger_price != null && parseFloat(row.blogger_price) > 0) return parseFloat(row.blogger_price); // locked when the order was placed
                 const type = (row.order_type || '').toLowerCase();
                 const isFC = Number(row.fc) === 1;
                 if (type.includes('niche') || type.includes('edit') || type.includes('insertion')) {
@@ -2515,7 +2520,9 @@ const finalizeFromBlogger = async (req, res, next) => {
         } else {
             const orderType = (detail.order_type || '').toLowerCase();
             const isFC = detail.fc == 1 || detail.fc === true;
-            if (orderType.includes('niche') || orderType.includes('edit') || orderType.includes('insertion')) {
+            if (detail.blogger_price != null && cleanPrice(detail.blogger_price) > 0) {
+                amount = cleanPrice(detail.blogger_price); // the price locked when the order was placed
+            } else if (orderType.includes('niche') || orderType.includes('edit') || orderType.includes('insertion')) {
                 amount = (isFC && cleanPrice(detail.fc_ne) > 0) ? cleanPrice(detail.fc_ne) : cleanPrice(detail.niche_price);
             } else {
                 amount = (isFC && cleanPrice(detail.fc_gp) > 0) ? cleanPrice(detail.fc_gp) : cleanPrice(detail.gp_price);

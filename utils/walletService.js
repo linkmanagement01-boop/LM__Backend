@@ -129,7 +129,7 @@ const getUnapprovedCreditsBalance = async (bloggerId, { throwOnError = false } =
         // 1. They have a wallet_history with withdraw_request linked to an APPROVED request (status=1)
         // 2. OR they have a wallet_history with approved_date set
         const priceSQL = `
-                CASE
+                COALESCE(nopd.blogger_price::DOUBLE PRECISION, CASE
                     WHEN LOWER(no.order_type) LIKE '%niche%' OR LOWER(no.order_type) LIKE '%edit%' OR LOWER(no.order_type) LIKE '%insertion%'
                         THEN CASE 
                             WHEN no.fc = 1 AND ns.fc_ne IS NOT NULL AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g') ~ '^[0-9]+(\\.[0-9]+)?$' AND REGEXP_REPLACE(ns.fc_ne::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION > 0
@@ -143,7 +143,7 @@ const getUnapprovedCreditsBalance = async (bloggerId, { throwOnError = false } =
                             WHEN REGEXP_REPLACE(COALESCE(ns.gp_price::text,'0'), '[^0-9.]', '', 'g') ~ '^[0-9]+(\\.[0-9]+)?$'
                                 THEN REGEXP_REPLACE(ns.gp_price::text, '[^0-9.]', '', 'g')::DOUBLE PRECISION
                             ELSE 0 END
-                END`;
+                END)`;
 
         const result = await query(
             `SELECT COALESCE(SUM(${priceSQL}), 0) as total
